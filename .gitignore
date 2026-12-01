@@ -2,10 +2,17 @@ node_modules/
 dist/
 # 发布物料：zip 每次构建字节不同（固定不跟踪），封面与图标是可复现的物料，需要进仓库
 release/*
-!release/poster.png
+!release/poster.jpg
 !release/icon.png
+!release/aiwar-guiling-cover.jpg
+!release/icon.png
+!release/promo-15s.mp4
 
 .shots/
+# 生成的原始大图（1.5-3 MB/张，不跟踪）；可用的底图已压好放在 scripts/asset-src/
+qwen-images/
+# 合成预览目录
+.preview/
 *.local
 .DS_Store
 .toycheck/

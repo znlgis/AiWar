@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { store, newCampaign, toTitle, toAbout, currentPack, discardAndExit } from '../store/game'
 import { debriefToText } from '@aiwar/sim'
+import GradeSeal from '../components/common/GradeSeal.vue'
 
 const ui = computed(() => store.ui!)
 const score = computed(() => ui.value.score!)
@@ -49,7 +50,7 @@ async function copyText(): Promise<void> {
         <h1 class="serif">{{ score.endingTitle }}</h1>
         <p class="ending">{{ debrief?.headline || score.endingText }}</p>
         <div class="grade-row">
-          <span class="seal grade">{{ score.grade }}</span>
+          <GradeSeal :grade="score.grade" :size="68" />
           <div class="meta">
             <span class="total">{{ Math.round(score.total) }} <small>分</small></span>
             <span class="muted">{{ score.deviation }}</span>
@@ -184,6 +185,7 @@ h1 { font-size: clamp(28px, 5vw, 42px); letter-spacing: .1em; margin: 8px 0 6px;
 .ending { color: var(--ink-2); line-height: 1.9; font-size: 14px; margin: 0 0 14px; }
 .grade-row { display: flex; align-items: center; gap: 16px; }
 .seal.grade { width: 64px; height: 64px; font-size: 34px; }
+/* 评级已由 GradeSeal 的 SVG 承担，这里只留占位避免旧存档样式塌掉 */
 .meta { display: flex; flex-direction: column; gap: 2px; }
 .total { font-size: 26px; font-weight: 700; }
 .total small { font-size: 12px; font-weight: 400; color: var(--ink-3); }

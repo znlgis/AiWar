@@ -1,5 +1,7 @@
 # AiWar
 
+![五战 · AI 战争模拟器](release/aiwar-guiling-cover.jpg)
+
 B 站 Toy 互动作品：历史战争推演 + 关键节点决策。五战：《围魏救赵》《赤壁之战》《淝水之战》《四渡赤水》《淮海战役》，共用一套确定性推演内核与「有限情报 + 关键节点决策」框架，每场战役有独立地图、部队、节点、敌方 AI 与评分结局。
 
 玩家只能看到前线军报（有来源、有送达延迟、有可信度）与最新势力范围；战场由推演内核与敌方 AI 决定，结局不必与史书相同。单局约 5–8 分钟（推演约 2 秒/日，决策时自动暂停）。
@@ -52,13 +54,16 @@ apps/site/          # Toy 站点（Vue 3 + Vite + TS，运行时只依赖 Vue）
 packages/sim/       # 纯 TS 推演内核（确定性随机、战斗、围城、情报、AI、评分）
 packages/content/   # 战役数据与战报语料
 scripts/            # 发布自检、zip、子路径预览、截图/试玩（开发用）、物料生成
+scripts/asset-src/  # 封面与配图的底图（生成后挑选压缩入库，文字由 Pillow 叠加）
 docs/               # 方案、设计、技术、合规、开发计划
-release/            # 发布物料：aiwar-guiling.zip、poster.png、icon.png
+release/            # 发布物料：aiwar-guiling.zip、poster.jpg、icon.png、宣传片
 ```
 
 ## 发布
 
-`release/aiwar-guiling.zip` 直接上传即可（ZIP 根目录为 index.html，整包约 157 KB）。封面 `release/poster.png`（1200×900，4:3），图标 `release/icon.png`（512×512）按发布页要求填写。
+`release/aiwar-guiling.zip` 直接上传即可（ZIP 根目录为 index.html，整包约 0.9 MB，其中约 460 KB 是游戏内的六张氛围位图）。封面 `release/poster.jpg`（1200×900，4:3），图标 `release/icon.png`（512×512）按发布页要求填写。
+
+宣传物料（不进发布包）：`release/aiwar-guiling-cover.jpg`（1200×630，README 与动态头图）、`release/promo-15s.mp4`（15 秒 1080p 宣传片）。两者都由 `scripts/make_promo.py` + `scripts/make_promo.sh` 从同一套底图生成。
 
 ## 文档
 

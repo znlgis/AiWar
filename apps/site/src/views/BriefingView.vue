@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { store, currentPack, startGame, toTitle, toAbout } from '../store/game'
+import { campaignArt } from '../assets/art'
 
 const pack = computed(() => currentPack())
+// 配图只做气氛，缺图时整块不渲染，文字信息一个不少
+const art = computed(() => campaignArt(pack.value.id))
 </script>
 
 <template>
@@ -10,6 +13,9 @@ const pack = computed(() => currentPack())
     <div class="wrap">
       <button class="back" @click="toTitle">返回</button>
       <header>
+        <figure v-if="art" class="art" aria-hidden="true">
+          <img :src="art" alt="" decoding="async" />
+        </figure>
         <span class="eyebrow">战前简报</span>
         <h1 class="serif">{{ pack.meta.title }}</h1>
         <p class="subtitle">{{ pack.meta.subtitle }} · {{ pack.difficulty[store.difficulty].name }}难度</p>
@@ -58,6 +64,10 @@ const pack = computed(() => currentPack())
 .wrap { width: min(820px, 100%); margin: 0 auto; padding: 26px 22px 40px; display: flex; flex-direction: column; gap: 16px; }
 .back { align-self: flex-start; background: none; border: none; color: var(--ink-3); font-size: 13px; padding: 0; }
 .eyebrow { font-size: 12px; letter-spacing: 0.3em; color: var(--seal); }
+/* 战役横幅：只露一条窄带。图是写意古地图、不承载信息，所以固定上沿裁切，
+   否则山体被裁在正中会很难看。 */
+header .art { margin: 0 0 16px; border-radius: 10px; overflow: hidden; background: var(--paper-2); }
+header .art img { display: block; width: 100%; height: clamp(96px, 20vw, 168px); object-fit: cover; object-position: 50% 42%; opacity: 0.92; }
 header h1 { font-size: 40px; letter-spacing: 0.1em; margin: 8px 0 4px; }
 .subtitle { font-size: 13px; color: var(--ink-3); }
 .role { font-size: 12.5px; color: var(--ink-2); margin: 6px 0 0; }

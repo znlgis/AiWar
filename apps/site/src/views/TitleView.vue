@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { store, PACKS, currentPack, startGame, toBriefing, toAbout, checkSave, hasSaveFor } from '../store/game'
 import type { DifficultyId } from '@aiwar/sim'
+import heroArt from '../assets/art/title-hero.jpg'
 
 const diffs: { id: DifficultyId; name: string; label: string }[] = [
   { id: 'hist', name: '史实', label: '情报较准 · 决策窗口宽' },
@@ -26,6 +27,8 @@ function cont() {
 
 <template>
   <main class="page title-page">
+    <!-- 标题页主视觉：写意古地图铺在最底层，向下淡出；纯装饰，读屏跳过 -->
+    <div class="hero-art" aria-hidden="true" :style="{ backgroundImage: 'url(' + heroArt + ')' }" />
     <div class="wrap">
       <header class="hero">
         <span class="eyebrow">AI 战争模拟器</span>
@@ -79,7 +82,21 @@ function cont() {
 </template>
 
 <style scoped>
-.title-page { background: radial-gradient(1200px 600px at 50% -10%, #fffdf8 0%, var(--paper) 60%); overflow-y: auto; }
+.title-page { position: relative; background: radial-gradient(1200px 600px at 50% -10%, #fffdf8 0%, var(--paper) 60%); overflow-y: auto; }
+/* 底图当「纸纹抬头」用，不当背景画看：只露顶部一条，靠纸色蒙版压到近乎纹理。
+   第一版直接把整张图铺在半屏上（opacity .5），结果是地图线条穿过标题与导语，
+   读起来比没有图更乱 —— 装饰层必须明显弱于信息层。 */
+.hero-art {
+  position: absolute; inset: 0 0 auto; height: min(46vh, 440px); pointer-events: none;
+  background-position: 50% 26%; background-size: cover; background-repeat: no-repeat;
+  opacity: 0.42;
+}
+/* 纸色蒙版：顶部留一点点图，越往下越接近纯纸，到导语时已经彻底盖住 */
+.hero-art::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(245, 244, 239, 0.42) 0%, rgba(245, 244, 239, 0.8) 46%, var(--paper) 92%);
+}
+.wrap { position: relative; }
 .wrap { width: min(980px, 100%); margin: 0 auto; padding: 40px 24px 32px; display: flex; flex-direction: column; gap: 22px; }
 .hero { text-align: center; }
 .eyebrow { font-size: 12px; letter-spacing: 0.32em; color: var(--seal); }

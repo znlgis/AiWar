@@ -11,7 +11,10 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "toy:check": "node scripts/check-toy.mjs",
-    "toy:doctor": "python scripts/toy_doctor.py apps/site/dist --poster release/poster.png --slug aiwar-guiling",
+    "toy:doctor": "python scripts/toy_doctor.py apps/site/dist --poster release/poster.jpg --slug aiwar-guiling",
+    "art:release": "python scripts/make_assets.py",
+    "art:site": "python scripts/build_site_art.py",
+    "art:promo": "python scripts/make_promo.py && bash scripts/make_promo.sh",
     "toy:zip": "python scripts/zip-dist.py",
     "preview:toy": "node scripts/preview-toy-subpath.mjs",
     "check": "pnpm typecheck && pnpm test && pnpm build && pnpm toy:zip && pnpm toy:check && pnpm toy:doctor"

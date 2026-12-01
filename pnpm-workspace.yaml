@@ -4,3 +4,7 @@ packages:
 verifyDepsBeforeRun: false
 onlyBuiltDependencies:
   - esbuild
+allowBuilds:
+  # esbuild 的 postinstall 只是解出平台二进制；vite 依赖它，放行后新机器 pnpm install 不会卡在
+  # ERR_PNPM_IGNORED_BUILDS。这是唯一放行的依赖，其余仍默认不跑脚本。
+  esbuild: true

@@ -1,0 +1,13 @@
+# 行尾统一为 LF：仓库既有文件（HEAD）本来就是 LF，但工作区在 Windows 上会被编辑器
+# 写成 CRLF。没有这条规则时，改一行会让整文件在 diff 里翻转 200+ 行，评审时真实改动
+# 被淹没（本轮就踩过一次：39 个文件 2260 行变更里只有 863 行是内容）。
+* text=auto eol=lf
+
+# 二进制：不要做任何行尾转换
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.mp4  binary
+*.zip  binary
+*.ico  binary
+*.webp binary
