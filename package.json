@@ -17,6 +17,14 @@
     "art:promo": "python scripts/make_promo.py && bash scripts/make_promo.sh",
     "toy:zip": "python scripts/zip-dist.py",
     "preview:toy": "node scripts/preview-toy-subpath.mjs",
+    "smoke:render": "node scripts/smoke-render.mjs",
+    "smoke:offline": "node scripts/smoke-offline.mjs",
+    "shot": "node scripts/shoot.mjs",
+    "shot:result": "node scripts/shoot-result.mjs",
+    "shot:campaign": "node scripts/check-campaign.mjs",
+    "check:ui": "node scripts/check-ui.mjs",
+    "check:mobile": "node scripts/check-mobile.mjs",
+    "play": "node scripts/playthrough.mjs",
     "check": "pnpm typecheck && pnpm test && pnpm build && pnpm toy:zip && pnpm toy:check && pnpm toy:doctor"
   }
 }

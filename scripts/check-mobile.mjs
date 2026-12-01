@@ -1,46 +1,41 @@
-import { spawn } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-const URL = 'http://127.0.0.1:4173/toy/aiwar-guiling/index.html'
-const OUT = resolve('.shots'); const PORT = 9232
-await mkdir(OUT, { recursive: true })
-const child = spawn(EDGE, ['--headless=new', '--disable-gpu', '--no-first-run', '--hide-scrollbars',
-  '--remote-debugging-port=' + PORT, '--user-data-dir=' + resolve('.shots/profile-mobile2'),
-  '--window-size=390,844', 'about:blank'], { stdio: 'ignore' })
-const sleep = (ms) => new Promise(r => setTimeout(r, ms))
-async function target() {
-  for (let i = 0; i < 100; i++) {
-    try {
-      const list = await (await fetch('http://127.0.0.1:' + PORT + '/json/list')).json()
-      const page = list.find(t => t.type === 'page')
-      if (page && page.webSocketDebuggerUrl) return page.webSocketDebuggerUrl
-    } catch {}
-    await sleep(200)
+// 移动端布局检查：390×844 竖屏下顶栏是否单行、有没有横向溢出、按钮是否可点。
+// 需要先起预览服务：pnpm build && pnpm preview:toy
+import { launchBrowser, sleep } from './lib/cdp.mjs'
+
+const URL_ = 'http://127.0.0.1:4173/toy/aiwar-guiling/index.html'
+const PORT = Number(process.env.CDP ?? 9232)
+const PACK_NAME = process.env.PACK_NAME ?? '四渡赤水'
+
+const page = await launchBrowser({ port: PORT, width: 390, height: 844, scaleFactor: 3, mobile: true, touch: true })
+let code = 0
+try {
+  const { send, ev, shot, clickText, setViewport, navigate } = page
+  await send('Page.enable')
+  await send('Runtime.enable')
+  await setViewport({ width: 390, height: 844, scaleFactor: 3, mobile: true, touch: true })
+  await navigate(URL_)
+  await sleep(2200)
+  await clickText(PACK_NAME); await sleep(300)
+  await clickText('开始战役'); await sleep(500)
+  await clickText('开始推演'); await sleep(1600)
+  // 决策弹窗会挡住顶栏，先选一项确认掉
+  await ev("(()=>{const o=document.querySelector('.overlay .sheet button');if(o){o.click();return true}return false})()")
+  await sleep(300)
+  await clickText('确认此策')
+  await sleep(1200)
+  await shot('44-mobile-battle-nomodal')
+
+  const metrics = await ev("(()=>{const t=document.querySelector('.toolbar')||document.querySelector('header');const bar=t?t.getBoundingClientRect():null;const btns=[...document.querySelectorAll('button')].slice(0,10).map(b=>({txt:b.textContent.trim().slice(0,6),r:{x:b.getBoundingClientRect().x,y:b.getBoundingClientRect().y,w:b.getBoundingClientRect().width,h:b.getBoundingClientRect().height}}));return {bar,vw:innerWidth,scrollW:document.documentElement.scrollWidth,overflow:document.documentElement.scrollWidth>innerWidth+1,btns}})()")
+  console.log('METRICS', JSON.stringify(metrics).slice(0, 1800))
+  if (!metrics || typeof metrics !== 'object') { console.error('读不到布局指标'); code = 1 }
+  else {
+    if (metrics.overflow) { console.error('出现横向溢出 scrollW=' + metrics.scrollW + ' vw=' + metrics.vw); code = 1 }
+    // 触控目标至少 32px：低于这个值在手机上点不准
+    const tiny = (metrics.btns ?? []).filter((b) => b.r.h > 0 && b.r.h < 32)
+    if (tiny.length) console.warn('触控目标过小：' + tiny.map((b) => b.txt + '(' + Math.round(b.r.h) + 'px)').join(' '))
   }
-  throw new Error('no target')
+  if (page.errors.length) { console.error('页面错误 ' + page.errors.length + ' 条'); for (const e of page.errors.slice(0, 5)) console.error(' - ' + e); code = 1 }
+} finally {
+  page.close()
 }
-const ws = new WebSocket(await target())
-let id = 0; const pending = new Map()
-ws.addEventListener('message', ev => { const msg = JSON.parse(ev.data); if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id) } })
-await new Promise((res, rej) => { ws.addEventListener('open', res); ws.addEventListener('error', rej) })
-function send(method, params = {}) { return new Promise((resolve2, reject) => { const mid = ++id; pending.set(mid, m => m.error ? reject(new Error(JSON.stringify(m.error))) : resolve2(m.result)); ws.send(JSON.stringify({ id: mid, method, params })) }) }
-async function shot(name) { const r = await send('Page.captureScreenshot', { format: 'png' }); await writeFile(resolve(OUT, name + '.png'), Buffer.from(r.data, 'base64')); console.log('shot', name) }
-async function ev(expr) { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) return 'EXC'; return r.result && r.result.value }
-async function clickText(text) { const q = JSON.stringify(text); return ev('(()=>{const b=[...document.querySelectorAll("button")].find(x=>x.textContent.trim().indexOf(' + q + ')>=0);if(b){b.click();return true}return false})()') }
-await send('Page.enable'); await send('Runtime.enable')
-await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true })
-await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
-await send('Page.navigate', { url: URL }); await sleep(2200)
-await clickText('四渡赤水'); await sleep(300)
-await clickText('开始战役'); await sleep(500)
-await clickText('开始推演'); await sleep(1600)
-// dismiss modal by choosing first option then confirm
-await ev("(()=>{const o=document.querySelector('.overlay .sheet button');if(o){o.click();return true}return false})()")
-await sleep(300)
-await clickText('确认此策')
-await sleep(1200)
-await shot('44-mobile-battle-nomodal')
-const metrics = await ev("(()=>{const t=document.querySelector('.toolbar')||document.querySelector('header');const bar=t?t.getBoundingClientRect():null;const btns=[...document.querySelectorAll('button')].slice(0,10).map(b=>({txt:b.textContent.trim().slice(0,6),r:b.getBoundingClientRect()}));return {bar,btns,vw:innerWidth,scrollW:document.documentElement.scrollWidth}})()")
-console.log('METRICS', JSON.stringify(metrics).slice(0, 1800))
-ws.close(); child.kill(); console.log('done')
+process.exitCode = code
