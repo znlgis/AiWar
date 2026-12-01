@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 // ============================================================================
 const RULES_VERSION = '2026-11-12';
 const CONFIG = {
-  name: 'AI 战争模拟器 · 五战',
+  name: 'AI 战争模拟器',
   dist: 'apps/site/dist',
   zip: 'release/aiwar-guiling.zip',
   sourceRoots: ['apps/site/src', 'packages/sim/src', 'packages/content/src'],

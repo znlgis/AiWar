@@ -6,7 +6,7 @@
 Toy 的 /toy/<slug>/ 子路径下也不会白屏。
 
 本机 Pillow 没有 WebP 支持，所以统一输出 JPEG；横幅是满幅画面，不需要透明。
-体积预算：标题背景一张 + 五张战役横幅，控制在 550 KB 以内。
+体积预算：标题背景一张 + 十张战役横幅，控制在 1200 KB 以内。
 """
 from pathlib import Path
 
@@ -23,6 +23,11 @@ CAMPAIGNS = {
     "feishui-383": "campaign-feishui.jpg",
     "siduchishui-1935": "campaign-sidu.jpg",
     "huaihai-1948": "campaign-huaihai.jpg",
+    "changping-260bc": "campaign-changping.jpg",
+    "ningyuan-1626": "campaign-ningyuan.jpg",
+    "tashan-1948": "campaign-tashan.jpg",
+    "menglianggu-1947": "campaign-menglianggu.jpg",
+    "suiyang-757": "campaign-suiyang.jpg",
 }
 
 
@@ -71,8 +76,8 @@ def main() -> int:
     made = build_campaigns()
     t = build_title()
     total = sum(p.stat().st_size for p in made + ([t] if t else [])) // 1024
-    print(f"合计 {total} KB（预算 550 KB）")
-    return 0 if total <= 550 else 1
+    print(f"合计 {total} KB（预算 1200 KB）")
+    return 0 if total <= 1200 else 1
 
 
 if __name__ == "__main__":

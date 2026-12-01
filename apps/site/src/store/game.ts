@@ -1,14 +1,11 @@
 import { reactive } from 'vue'
-import type {
-  DecisionOptionDef, DifficultyId, FactionId, GameState, OpsOrderDraft, OpsState, OrderDraft, OpsScore, Score, Task,
-} from '@aiwar/sim'
+import type { DifficultyId, FactionId, OpsOrderDraft, OpsState, OpsScore, OrderDraft, Score, Task } from '@aiwar/sim'
 import {
-  advanceDay, advanceOpsDay, canIssue, canIssueOpsOrder, createGame, createOpsState, finalize,
-  issueOrder, issueOpsOrder, orderSentence, resolveDecision, resolveOpsNode,
-  seedOpening, timeoutNode, timeoutOpsNode, debriefForLegacy, debriefForOps, restoreSave,
+  advanceOpsDay, canIssueOpsOrder, createOpsState, issueOpsOrder, resolveOpsNode,
+  timeoutOpsNode, debriefForOps,
 } from '@aiwar/sim'
 import { PACKS, getPack } from '@aiwar/content'
-import { projectLegacy, projectOps, type UiState, type ViewName } from './project'
+import { projectOps, type UiState, type ViewName } from './project'
 import { sfx } from '../audio/sfx'
 
 export type { ViewName, UiState }
@@ -30,7 +27,7 @@ export function currentPack() {
   return getPack(store.packId)
 }
 
-let legacy: GameState | null = null
+// 十战统一之后站点只有 ops 一条状态机：旧引擎的 GameState 分支已随内容包迁移删除。
 let ops: OpsState | null = null
 let timer: number | null = null
 let decisionTimer: number | null = null
@@ -42,8 +39,8 @@ function packDifficulty() {
   return currentPack().difficulty[store.difficulty]
 }
 
-function activeState(): GameState | OpsState | null {
-  return legacy ?? ops
+function activeState(): OpsState | null {
+  return ops
 }
 
 export function factionColor(f: FactionId): string {
@@ -67,50 +64,31 @@ function toScore(raw: OpsScore, pack: ReturnType<typeof currentPack>): Score {
 
 function projectNow(abandoned = false): UiState {
   const pack = currentPack()
-  if (pack.engine === 'legacy' && legacy) {
-    const score = legacy.over ? finalize(legacy, pack.campaign) : null
-    const debriefScore = score ?? (abandoned ? finalize(legacy, pack.campaign) : null)
-    const debrief = debriefScore
-      ? debriefForLegacy(legacy, pack.campaign, debriefScore, {
-        abandoned,
-        playerLabel: pack.unitsLabel,
-        enemyLabel: pack.enemyLabel,
-      })
-      : null
-    const ui = projectLegacy(legacy, pack.campaign, debriefScore, debrief)
-    ui.paused = store.ui ? store.ui.paused : true
-    ui.speed = store.ui ? store.ui.speed : 1
-    ui.decisionSeconds = store.ui?.decisionSeconds ?? 0
-    return ui
-  }
-  if (pack.engine === 'ops' && ops) {
-    const hud = pack.rules.hud?.(ops, pack.campaign)
-    const raw = ops.over || abandoned ? pack.rules.score(ops, pack.campaign) : null
-    const score = raw ? toScore(raw, pack) : null
-    const debrief = raw
-      ? debriefForOps(ops, pack.campaign, raw, {
-        abandoned,
-        playerLabel: pack.unitsLabel,
-        enemyLabel: pack.enemyLabel,
-      })
-      : null
-    const ui = projectOps(ops, pack.campaign, hud, score, { player: pack.unitsLabel, enemy: pack.enemyLabel }, debrief)
-    ui.paused = store.ui ? store.ui.paused : true
-    ui.speed = store.ui ? store.ui.speed : 1
-    ui.decisionSeconds = store.ui?.decisionSeconds ?? 0
-    return ui
-  }
-  throw new Error('尚未开局')
+  if (!ops) throw new Error('尚未开局')
+  const hud = pack.rules.hud?.(ops, pack.campaign)
+  const raw = ops.over || abandoned ? pack.rules.score(ops, pack.campaign) : null
+  const score = raw ? toScore(raw, pack) : null
+  const debrief = raw
+    ? debriefForOps(ops, pack.campaign, raw, {
+      abandoned,
+      playerLabel: pack.unitsLabel,
+      enemyLabel: pack.enemyLabel,
+    })
+    : null
+  const ui = projectOps(ops, pack.campaign, hud, score, { player: pack.unitsLabel, enemy: pack.enemyLabel }, debrief)
+  ui.paused = store.ui ? store.ui.paused : true
+  ui.speed = store.ui ? store.ui.speed : 1
+  ui.decisionSeconds = store.ui?.decisionSeconds ?? 0
+  return ui
 }
 
 function newSeed(): number { return Math.floor(Math.random() * 1e9) }
 
 function save(): void {
-  const state = activeState()
-  if (!state) return
+  if (!ops) return
   const pack = currentPack()
   try {
-    const payload = { v: 2, packId: pack.id, engine: pack.engine, difficulty: store.difficulty, seed: store.seed, state, savedAt: Date.now() }
+    const payload = { v: 3, packId: pack.id, engine: pack.engine, difficulty: store.difficulty, seed: store.seed, state: ops, savedAt: Date.now() }
     localStorage.setItem(SAVE_PREFIX + pack.id, JSON.stringify(payload))
     refreshSaves()
   } catch { /* 存储不可用时静默 */ }
@@ -143,9 +121,8 @@ function finish(abandoned = false): void {
 }
 
 function playReportSound(): void {
-  const state = activeState()
-  if (!state) return
-  const fresh = state.reports.filter(r => r.arriveTick === state.tick && r.important)
+  if (!ops) return
+  const fresh = ops.reports.filter(r => r.arriveTick === ops!.tick && r.important)
   const unseen = fresh.filter(r => Number(String(r.id).replace('r', '')) > lastReportSeq)
   if (unseen.length > 0) {
     lastReportSeq = Math.max(...unseen.map(r => Number(String(r.id).replace('r', ''))))
@@ -155,23 +132,13 @@ function playReportSound(): void {
 
 function tickOnce(): void {
   const pack = currentPack()
-  if (pack.engine === 'legacy' && legacy) {
-    const result = advanceDay(legacy, pack.campaign, pack.narrative)
-    store.ui = projectNow()
-    if (legacy.tick % 4 === 0) save()
-    playReportSound()
-    if (legacy.over) { finish(); return }
-    if (result.pendingNode) { sfx.horn(); stop(); startDecisionTimer() }
-    return
-  }
-  if (pack.engine === 'ops' && ops) {
-    const result = advanceOpsDay(ops, pack.campaign, pack.narrative, pack.rules)
-    store.ui = projectNow()
-    if (ops.tick % 4 === 0) save()
-    playReportSound()
-    if (ops.over) { finish(); return }
-    if (result.pendingNode) { sfx.horn(); stop(); startDecisionTimer() }
-  }
+  if (!ops) return
+  const result = advanceOpsDay(ops, pack.campaign, pack.narrative, pack.rules)
+  store.ui = projectNow()
+  if (ops.tick % 4 === 0) save()
+  playReportSound()
+  if (ops.over) { finish(); return }
+  if (result.pendingNode) { sfx.horn(); stop(); startDecisionTimer() }
 }
 
 function clearDecisionTimer(): void {
@@ -199,15 +166,12 @@ function startDecisionTimer(): void {
 
 function timeoutCurrent(): void {
   const pack = currentPack()
-  if (pack.engine === 'legacy' && legacy && legacy.pendingNode) {
-    timeoutNode(legacy, pack.campaign, pack.narrative)
-  } else if (pack.engine === 'ops' && ops && ops.pendingNode) {
+  if (ops && ops.pendingNode) {
     timeoutOpsNode(ops, pack.campaign, pack.narrative, pack.rules)
   }
 }
 
 export function startGame(load = false, packId?: string): void {
-  legacy = null
   ops = null
   lastReportSeq = 0
   if (packId) store.packId = packId
@@ -217,32 +181,20 @@ export function startGame(load = false, packId?: string): void {
       const raw = localStorage.getItem(SAVE_PREFIX + pack.id)
       if (raw) {
         const data = JSON.parse(raw) as { v: number; packId?: string; engine?: string; difficulty: DifficultyId; seed: number; state: unknown }
-        // 存档必须与当前战役包同源：否则别的引擎 / 别的战役的档会被硬转成当前状态，
-        // projectLegacy 里 state.cities[def.id] 一取不到值就抛错，界面停在空壳。
+        // 存档必须与当前战役包同源：否则别的战役的档会被硬转成当前状态，界面取不到城邑就停在空壳。
         const samePack = (data.packId ?? pack.id) === pack.id && (data.engine ?? pack.engine) === pack.engine
-        if (data.v === 2 && data.state && samePack) {
+        if (data.v >= 2 && data.state && samePack) {
           store.difficulty = data.difficulty ?? store.difficulty
           store.seed = data.seed ?? newSeed()
-          if (pack.engine === 'legacy') {
-            // 走内核的 restoreSave：它会用新版本初始状态兜底缺省字段，并补齐四个账本
-            legacy = restoreSave(data.state, pack.campaign)
-            if (!legacy) ops = null
-          } else {
-            ops = data.state as OpsState
-          }
+          ops = data.state as OpsState
         }
       }
-    } catch { legacy = null; ops = null }
+    } catch { ops = null }
   }
-  if (!legacy && !ops) {
+  if (!ops) {
     store.seed = newSeed()
-    if (pack.engine === 'legacy') {
-      legacy = createGame({ campaign: pack.campaign, difficulty: store.difficulty, seed: store.seed })
-      seedOpening(legacy, pack.campaign, pack.narrative)
-    } else {
-      ops = createOpsState(pack.campaign, store.difficulty, store.seed)
-      pack.rules.opening(ops, pack.campaign, pack.narrative)
-    }
+    ops = createOpsState(pack.campaign, store.difficulty, store.seed)
+    pack.rules.opening(ops, pack.campaign, pack.narrative)
   }
   store.ui = projectNow()
   store.view = 'battle'
@@ -293,9 +245,7 @@ export function choose(optionId: string): void {
   stop()
   clearDecisionTimer()
   const pack = currentPack()
-  if (pack.engine === 'legacy' && legacy && legacy.pendingNode) {
-    resolveDecision(legacy, pack.campaign, pack.narrative, legacy.pendingNode, optionId)
-  } else if (pack.engine === 'ops' && ops && ops.pendingNode) {
+  if (ops && ops.pendingNode) {
     resolveOpsNode(ops, pack.campaign, pack.narrative, pack.rules, ops.pendingNode, optionId)
   }
   store.ui = projectNow()
@@ -309,7 +259,6 @@ export function closeOrder(): void { store.orderOpen = false }
 
 export function orderPreview(draft: OrderDraft): string {
   const pack = currentPack()
-  if (pack.engine === 'legacy' && legacy) return orderSentence(legacy, draft)
   if (!ops) return ''
   const names = draft.armyIds.map(id => ops!.armies[id]?.name).filter(Boolean).join('、')
   const target = draft.target ? (ops.cities[draft.target]?.name ?? draft.target) : '敌境'
@@ -318,15 +267,6 @@ export function orderPreview(draft: OrderDraft): string {
 }
 
 export function submitOrder(draft: OrderDraft): string | null {
-  const pack = currentPack()
-  if (pack.engine === 'legacy' && legacy) {
-    const reason = canIssue(legacy, draft)
-    if (reason) return reason
-    issueOrder(legacy, draft)
-    store.ui = projectNow()
-    save()
-    return null
-  }
   if (!ops) return '尚未开局'
   const opsDraft: OpsOrderDraft = { task: draft.task as OpsOrderDraft['task'], armyIds: draft.armyIds, target: draft.target }
   const reason = canIssueOpsOrder(ops, opsDraft)
@@ -350,7 +290,7 @@ export function backToTitle(): void {
  */
 export function abandon(): void {
   if (!activeState()) { backToTitle(); return }
-  if (!window.confirm('放弃当前战局？会先生成本局的残局战报。')) return
+  if (!window.confirm('放弃当前战局？会先生成残局的战报。')) return
   try { localStorage.removeItem(SAVE_PREFIX + currentPack().id) } catch { /* 忽略 */ }
   clearDecisionTimer()
   refreshSaves()
@@ -360,7 +300,6 @@ export function abandon(): void {
 /** 结算页「丢弃本局并返回标题」 */
 export function discardAndExit(): void {
   try { localStorage.removeItem(SAVE_PREFIX + currentPack().id) } catch { /* 忽略 */ }
-  legacy = null
   ops = null
   store.ui = null
   refreshSaves()
@@ -369,7 +308,6 @@ export function discardAndExit(): void {
 
 export function newCampaign(): void {
   try { localStorage.removeItem(SAVE_PREFIX + currentPack().id) } catch { /* 忽略 */ }
-  legacy = null
   ops = null
   store.ui = null
   refreshSaves()

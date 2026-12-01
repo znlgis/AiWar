@@ -1,7 +1,7 @@
 // 战报与战役分析：把「一局里到底发生了什么」从只增不删的账本里读出来。
 //
 // 设计要点：
-// 1. 纯函数、零 DOM 依赖 → 可在无头测试里跑满五场战役的胜/败/放弃三条路径。
+// 1. 纯函数、零 DOM 依赖 → 可在无头测试里跑满十场战役的胜/败/放弃三条路径。
 // 2. 胜负判定不散落在战役规则里：checkEnd 只置 endingId，这里按 endingId 归档。
 //    所谓「不论输赢」就是：verdict 一定有值，战报一定生成。
 // 3. 折损只给分档，不给精确人数（与结算页口径一致，也符合内容规范）。
@@ -89,6 +89,22 @@ const ENDING_VERDICTS: Record<string, Record<string, DebriefVerdict>> = {
   'huaihai-1948': {
     full: 'win', partial: 'win', south: 'win', heavy: 'draw', stall: 'draw',
   },
+  // 长平扮赵：史实线就是全军覆没，所以 annihilated 归败；持重改写的守成/突围归胜。
+  'changping-260bc': {
+    annihilated: 'lose', breakout: 'win', hold: 'win', relief: 'win', rout: 'lose', stalemate: 'draw',
+  },
+  'ningyuan-1626': {
+    victory: 'win', great: 'win', hold: 'draw', fall: 'lose', rout: 'lose', stalemate: 'draw',
+  },
+  'tashan-1948': {
+    held: 'win', heroic: 'win', costly: 'draw', breakthrough: 'lose', fall: 'lose', stalemate: 'draw',
+  },
+  'menglianggu-1947': {
+    annihilated: 'win', partial: 'win', relief: 'lose', breakout: 'lose', stalemate: 'draw',
+  },
+  'suiyang-757': {
+    saved: 'win', strategic: 'win', lost: 'lose', relief: 'win', stalemate: 'draw',
+  },
 }
 
 export function verdictOf(campaignId: string, endingId: string | null, abandoned = false): DebriefVerdict {
@@ -109,6 +125,11 @@ const LOSE_HINT: Record<string, string> = {
   'feishui-383': '若当时不急于求战、先让秦军自己把阵列拉开，淝水那一下后撤就有可能变成你想要的溃退，而不是自己的溃退。',
   'siduchishui-1935': '若当时在土城就收手、把主力留给后面的佯动，追兵不会那么快贴上来；这一局真正输掉的地方，往往比最后一次战斗早得多。',
   'huaihai-1948': '若当时把兵力在三线之间留出一支机动，被围集团的突围就不会那么容易——大兵团作战拼的是配置，不是勇气。',
+  'changping-260bc': '若当时顶住庙堂的催战、让廉颇的垒壁再拖几个月，秦军远道而来的粮秣先撑不住；长平真正的胜负手在庙堂，不在丹河。',
+  'ningyuan-1626': '若当时把炮位与预备队留到攻城最猛的那两日、并且早一步处置觉华岛的粮储，孤城未必只能撑这么些天。',
+  'tashan-1948': '若当时把手里的预备队压到铁路桥与白台山之间，而不是平摊在整条防线上，那些被逐段磨掉的阵地本可以少丢两个。',
+  'menglianggu-1947': '若当时先掐断垛庄的退路、再从容收口，山上的对手就没有据险待援的余地；围歼的胜负往往在合围之前就定了。',
+  'suiyang-757': '若当时把求援的时机再提前几日、或先从临淮方向调来一支偏师，江淮门户就不必靠一座孤城硬撑到最后。',
 }
 
 const GENERIC_HINT = '若当时在关键节点上留一手、不把全部兵力压到一个方向上，局面未必没有回旋余地。'

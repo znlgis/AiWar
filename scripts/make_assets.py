@@ -176,9 +176,14 @@ def tracked_width(draw: ImageDraw.ImageDraw, text: str, fnt, tracking: float = 0
 
 CAMPAIGNS = [
     ("围魏救赵", "战国 · 前 354"),
+    ("长平之战", "战国 · 前 260"),
     ("赤壁之战", "三国 · 208"),
     ("淝水之战", "东晋 · 383"),
+    ("睢阳之战", "唐 · 757"),
+    ("宁远之战", "明 · 1626"),
     ("四渡赤水", "1935"),
+    ("孟良崮战役", "1947"),
+    ("塔山阻击战", "1948"),
     ("淮海战役", "1948"),
 ]
 
@@ -234,27 +239,31 @@ def make_poster(out_dir: Path, scale: int = 1) -> Path:
     # 同一张封面出现两次同样的字，读起来像没排版。
     tracked(d, (pad, 78 * scale), "B 站 Toy 互动作品", sans(17 * scale), SEAL, tracking=7 * scale, anchor="la")
 
-    # 主标题
-    d.text((pad - 6 * scale, 104 * scale), "五战", font=serif(152 * scale), fill=INK)
+    # 主标题：十战之后标题从「五战」改成「AI 战争模拟器」。七个字用 104px 排成一行刚好，
+    # 152px 会冲出左栏；副标题与正文整体上移一行，给下面两列十战清单腾出空间。
+    d.text((pad - 6 * scale, 92 * scale), "AI 战争模拟器", font=serif(104 * scale), fill=INK)
 
     # 副标题
-    tracked(d, (pad + 2 * scale, 300 * scale), "历史战争推演 · 关键节点决策",
+    tracked(d, (pad + 2 * scale, 224 * scale), "历史战争推演 · 关键节点决策",
             sans(29 * scale), INK2, tracking=4 * scale, anchor="la")
 
     # 朱砂竖标 + 三句话
-    bar_top, bar_bot = 352 * scale, 472 * scale
+    bar_top, bar_bot = 282 * scale, 402 * scale
     d.rectangle((pad + 8 * scale, bar_top, pad + 14 * scale, bar_bot), fill=SEAL)
     lines = ["只凭前线战报与势力范围", "在关键节点做出决策", "推演走向不必与史书相同"]
     for i, line in enumerate(lines):
-        tracked(d, (pad + 36 * scale, (354 + i * 45) * scale), line,
+        tracked(d, (pad + 36 * scale, (284 + i * 45) * scale), line,
                 sans(24 * scale), INK2, tracking=1.5 * scale, anchor="la")
 
-    # 五战清单
-    y = 556 * scale
-    for title, when in CAMPAIGNS:
-        tracked(d, (pad, y), title, sans(27 * scale), INK, tracking=2 * scale, anchor="la")
-        d.text((pad + 214 * scale, y + 5 * scale), when, font=sans(19 * scale), fill=INK3)
-        y += 48 * scale
+    # 十战清单：单列排不下十行（会顶到底部标线），改两列、每列五行。
+    # 左列从 486 起、右列从 800 起，行距 44，列宽 300（标题 + 年代）。
+    for idx, (title, when) in enumerate(CAMPAIGNS):
+        col = 0 if idx < 5 else 1
+        row = idx if idx < 5 else idx - 5
+        x = pad + col * 314 * scale
+        y = (486 + row * 44) * scale
+        tracked(d, (x, y), title, sans(23 * scale), INK, tracking=1.5 * scale, anchor="la")
+        d.text((x + 178 * scale, y + 4 * scale), when, font=sans(17 * scale), fill=INK3)
 
     # 底部标线 + 元信息
     rule_y = 806 * scale

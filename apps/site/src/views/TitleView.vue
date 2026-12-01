@@ -32,7 +32,7 @@ function cont() {
     <div class="wrap">
       <header class="hero">
         <span class="eyebrow">AI 战争模拟器</span>
-        <h1 class="serif">五战</h1>
+        <h1 class="serif">AI 战争模拟器</h1>
         <p class="sub">{{ PACKS.map(p => p.meta.title).join(' · ') }}</p>
         <p class="lede">只凭前线战报与势力范围，在关键节点做出决策。战场由推演内核与敌方 AI 决定——结局不必与史书相同。</p>
       </header>
@@ -103,7 +103,7 @@ function cont() {
 .hero h1 { font-size: clamp(38px, 7vw, 64px); letter-spacing: 0.18em; margin: 8px 0 6px; }
 .sub { color: var(--ink-2); font-size: 13.5px; letter-spacing: 0.06em; }
 .lede { max-width: 600px; margin: 14px auto 0; color: var(--ink-2); font-size: 14px; line-height: 1.9; }
-.campaigns { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.campaigns { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
 .campaign { text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px solid var(--line); background: #fff; border-radius: 10px; position: relative; }
 .campaign.on { border-color: var(--ink); background: var(--paper-2); }
 .campaign .era { font-size: 11px; color: var(--seal); letter-spacing: 0.1em; }

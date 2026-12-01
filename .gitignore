@@ -11,6 +11,8 @@ release/*
 .shots/
 # 生成的原始大图（1.5-3 MB/张，不跟踪）；可用的底图已压好放在 scripts/asset-src/
 qwen-images/
+# 千问原始生成图（2-3 MB/张），压好的底图在 scripts/asset-src/
+scripts/asset-src/_raw/
 # 合成预览目录
 .preview/
 *.local

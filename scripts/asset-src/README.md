@@ -11,7 +11,10 @@
 | `poster-base.jpg` | `make_assets.py` | `release/poster.jpg`（1200×900 封面） |
 | `icon-base.jpg` | `make_assets.py` | `release/icon.png`（512×512 图标） |
 | `title-base.jpg` | `build_site_art.py`、`make_promo.py` | 标题页抬头纸纹、宣传片首尾帧 |
-| `campaign-*.jpg` | `build_site_art.py` | 五场战役的简报横幅（960×540） |
+| `campaign-*.jpg` | `build_site_art.py` | 十场战役的简报横幅（960×540） |
+
+> 十战扩充时补的五张 `campaign-{changping,ningyuan,tashan,menglianggu,suiyang}.jpg` 由
+> `_prep_raw.py` 从 `_raw/` 的千问原始 PNG 压成 JPEG q90（`_raw/` 已在 .gitignore 里）；之后仍走 `build_site_art.py` 裁 960×540。
 
 ## 重新生成
 

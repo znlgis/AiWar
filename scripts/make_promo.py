@@ -26,9 +26,14 @@ OUT_FRAME = ROOT / ".preview" / "promo"
 
 CAMPAIGNS = [
     ("围魏救赵", "战国 · 前 354"),
+    ("长平之战", "战国 · 前 260"),
     ("赤壁之战", "三国 · 208"),
     ("淝水之战", "东晋 · 383"),
+    ("睢阳之战", "唐 · 757"),
+    ("宁远之战", "明 · 1626"),
     ("四渡赤水", "1935"),
+    ("孟良崮战役", "1947"),
+    ("塔山阻击战", "1948"),
     ("淮海战役", "1948"),
 ]
 
@@ -50,23 +55,29 @@ def make_cover(scale: int = 2) -> Path:
     pad = 76 * scale
     mid_x = int(W * 0.56)
 
-    # 左栏：标题区。两栏布局是必须的 —— 第一版把五战清单也摆在左栏，
-    # 「五战」的 96px 字和清单第一行直接叠在一起，整张图就废了。
+    # 左栏：标题区。两栏布局是必须的 —— 第一版把十战清单也摆在左栏，
+    # 标题字和清单第一行直接叠在一起，整张图就废了。
     tracked(d, (pad, 86 * scale), "B 站 Toy 互动作品", sans(15 * scale), SEAL,
             tracking=6 * scale, anchor="la")
-    d.text((pad - 5 * scale, 108 * scale), "五战", font=serif(100 * scale), fill=INK)
-    tracked(d, (pad + 2 * scale, 232 * scale), "历史战争推演 · 关键节点决策",
+    # 「AI 战争模拟器」七个字用 100px 会越过 mid_x 压到右栏，所以拆两行、字号 84px；
+    # 两行标题占到 ≈270，副标题必须从 290 起，否则第二行「模拟器」会压住它（第一版就压了）。
+    d.text((pad - 5 * scale, 100 * scale), "AI 战争", font=serif(84 * scale), fill=INK)
+    d.text((pad - 5 * scale, 180 * scale), "模拟器", font=serif(84 * scale), fill=INK)
+    tracked(d, (pad + 2 * scale, 300 * scale), "历史战争推演 · 关键节点决策",
             sans(21 * scale), INK2, tracking=3 * scale, anchor="la")
-    tracked(d, (pad + 2 * scale, 276 * scale), "只凭前线战报与势力范围，在关键节点做出决策",
+    tracked(d, (pad + 2 * scale, 344 * scale), "只凭前线战报与势力范围，在关键节点做出决策",
             sans(16 * scale), INK3, tracking=0.6 * scale, anchor="la")
 
-    # 右栏：五战清单，单列竖排，与左栏标题区完全错开
-    y = 96 * scale
-    for title, when in CAMPAIGNS:
-        tracked(d, (mid_x, y), title, sans(21 * scale), INK, tracking=1.5 * scale, anchor="la")
-        tw = tracked_width(d, title, sans(21 * scale), 1.5 * scale)
-        d.text((mid_x + tw + 14 * scale, y + 4 * scale), when, font=sans(14 * scale), fill=INK3)
-        y += 52 * scale
+    # 右栏：十战清单。单列十行会把印章与底栏挤出画面，改两列五行、行距 34。
+    # 左列 x = mid_x，右列 x 由调用处 mid_x 推算出的间距；标题 18px，年代 13px。
+    for idx, (title, when) in enumerate(CAMPAIGNS):
+        col = 0 if idx < 5 else 1
+        row = idx if idx < 5 else idx - 5
+        x = mid_x + col * 232 * scale
+        y = (92 + row * 34) * scale
+        tracked(d, (x, y), title, sans(18 * scale), INK, tracking=1 * scale, anchor="la")
+        tw = tracked_width(d, title, sans(18 * scale), 1 * scale)
+        d.text((x + tw + 10 * scale, y + 3 * scale), when, font=sans(13 * scale), fill=INK3)
 
     # 底栏
     d.line((pad, H - 78 * scale, W - pad, H - 78 * scale), fill=LINE, width=max(1, 2 * scale))
@@ -79,7 +90,7 @@ def make_cover(scale: int = 2) -> Path:
 
     # 印章：垫不透明票签，位置对齐右栏清单末尾，不压左栏标题
     box = 68 * scale
-    cx0, cy0 = mid_x, 96 * scale + 5 * 52 * scale + 6 * scale
+    cx0, cy0 = mid_x, 92 * scale + 5 * 34 * scale + 10 * scale
     chip = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     ImageDraw.Draw(chip).rounded_rectangle((cx0, cy0, cx0 + box, cy0 + box),
                                            radius=5 * scale, fill=PAPER_WARM + (255,))
@@ -99,19 +110,29 @@ def make_cover(scale: int = 2) -> Path:
     return path
 
 
-# 15 秒分镜：一开场一收尾 + 五场战役各一帧。
+# 15 秒分镜：一开场一收尾 + 十场战役各一帧（12 帧 × 1.25 秒有效时长）。
 # 每帧都是一个「标题 + 底图 + 说明」，交给 ffmpeg 做慢推与交叉淡入。
 FRAMES = [
-    ("title-base.jpg", "五战", "历史战争推演 · 关键节点决策",
+    ("title-base.jpg", "AI 战争模拟器", "历史战争推演 · 关键节点决策",
      ["只凭前线战报与势力范围", "在关键节点做出决策", "结局不必与史书相同"]),
     ("campaign-guiling.jpg", "围魏救赵", "战国 · 前 354",
      ["魏军围邯郸", "齐军该救赵，还是疾走大梁"]),
+    ("campaign-changping.jpg", "长平之战", "战国 · 前 260",
+     ["上党降赵，秦军东出", "守丹河，还是赌一场决战"]),
     ("campaign-chibi.jpg", "赤壁之战", "三国 · 208",
      ["五万联军对二十余万南征大军", "在长江与乌林之间赌一场火攻"]),
     ("campaign-feishui.jpg", "淝水之战", "东晋 · 383",
      ["八万北府兵对号称百万", "胜负在淝水一退之间"]),
+    ("campaign-suiyang.jpg", "睢阳之战", "唐 · 757",
+     ["数千守军对十余万叛军", "城可以失，江淮不能失"]),
+    ("campaign-ningyuan.jpg", "宁远之战", "明 · 1626",
+     ["孤城当锋，红夷炮上城", "守到后金退兵"]),
     ("campaign-sidu.jpg", "四渡赤水", "1935",
      ["四万对四十万", "用四次渡河撕开合围"]),
+    ("campaign-menglianggu.jpg", "孟良崮战役", "1947",
+     ["重兵密集推进里的一处突出", "围上去，还要挡住援军"]),
+    ("campaign-tashan.jpg", "塔山阻击战", "1948",
+     ["无险可守的二十里防线", "守住，锦州才打得下来"]),
     ("campaign-huaihai.jpg", "淮海战役", "1948",
      ["六十万对八十万", "三个阶段吃掉三个重兵集团"]),
     ("title-base.jpg", "单局约 5–8 分钟", "B 站 Toy 互动作品",

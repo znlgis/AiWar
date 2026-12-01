@@ -13,8 +13,8 @@ cd "$ROOT"
 FRAMES_DIR=".preview/promo"
 OUT="release/promo-15s.mp4"
 FPS=30
-# 每帧 2.4s，7 帧、6 处 0.5s 交叉淡化 → 约 15.4 秒
-HOLD=2.66
+# 12 帧 × (1.75 - 0.5) 有效时长 → 15.0 秒；每帧仍有 1.25 秒读字时间
+HOLD=1.75
 XFADE=0.5
 
 if ! ls "$FRAMES_DIR"/frame-*.png >/dev/null 2>&1; then

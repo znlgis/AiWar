@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Task, Modifier, OrderDraft } from '@aiwar/sim'
+import type { Task, OrderDraft } from '@aiwar/sim'
 import { store, submitOrder, orderPreview, closeOrder, currentPack } from '../../store/game'
 
 const ui = computed(() => store.ui!)
@@ -9,27 +9,18 @@ const cities = computed(() => ui.value.cities.filter(c => c.known || c.owner ===
 const selectedArmies = ref<string[]>([])
 const task = ref<Task>('march')
 const target = ref('')
-const modifiers = ref<Modifier[]>([])
 const error = ref('')
 
+// 军令只有一种形态：部队 → 任务 → 目标。
+// 旧引擎的「修饰（疾行/隐蔽/示弱/夜行/弃辎重）」与「外交遣使」随 legacy 一起下线：
+// 十战的战役规则各自用 vars/flags 把代价写进决策与每日结算，不再由 UI 拼修饰词。
 const TASKS = computed(() => currentPack().tasks as { id: Task; label: string }[])
-const MODS: { id: Modifier; label: string }[] = currentPack().engine === 'legacy'
-  ? [
-    { id: 'forced', label: '疾行' }, { id: 'stealth', label: '隐蔽' }, { id: 'feignWeak', label: '示弱' },
-    { id: 'night', label: '夜行' }, { id: 'dropBaggage', label: '弃辎重' },
-  ]
-  : []
-const ENVOYS = [
-  { id: 'chu', label: '遣使赴楚' }, { id: 'qin', label: '遣使赴秦' },
-  { id: 'song', label: '遣使赴宋' }, { id: 'wei_state', label: '遣使赴卫' },
-]
-const isEnvoy = computed(() => task.value === 'envoy')
-const needsTarget = computed(() => ['march', 'hold', 'feint', 'assault', 'ambush', 'retreat', 'forage', 'scout'].includes(task.value))
+const needsTarget = computed(() => ['march', 'hold', 'feint', 'assault', 'ambush', 'strike', 'retreat', 'forage', 'scout', 'cross'].includes(task.value))
 const draft = computed<OrderDraft>(() => ({
   task: task.value,
   armyIds: selectedArmies.value,
   target: target.value || undefined,
-  modifier: modifiers.value,
+  modifier: [],
 }))
 const preview = computed(() => orderPreview(draft.value))
 const tokenText = computed(() => task.value === 'hold' ? '驻守不耗军令牌' : '消耗 1 枚军令牌')
@@ -39,26 +30,15 @@ function toggleArmy(id: string) {
   if (i >= 0) selectedArmies.value.splice(i, 1)
   else if (selectedArmies.value.length < 3) selectedArmies.value.push(id)
 }
-function toggleMod(m: Modifier) {
-  const i = modifiers.value.indexOf(m)
-  if (i >= 0) modifiers.value.splice(i, 1)
-  else if (modifiers.value.length < 2) modifiers.value.push(m)
-}
 function pickTarget(id: string) { target.value = id }
-function pickEnvoy(id: string) { target.value = id; task.value = 'envoy' as Task }
 function submit() {
   error.value = ''
-  if (isEnvoy.value) {
-    if (!target.value) { error.value = '先选择遣使对象'; return }
-  } else {
-    if (selectedArmies.value.length === 0) { error.value = '先选择受令部队'; return }
-    if (needsTarget.value && !target.value && task.value !== 'hold') { error.value = '先选择目标城邑'; return }
-  }
-  const msg = submitOrder({ ...draft.value, armyIds: isEnvoy.value ? [] : selectedArmies.value })
+  if (selectedArmies.value.length === 0) { error.value = '先选择受令部队'; return }
+  if (needsTarget.value && !target.value && task.value !== 'hold') { error.value = '先选择目标城邑'; return }
+  const msg = submitOrder({ ...draft.value, armyIds: selectedArmies.value })
   if (msg) { error.value = msg; return }
   closeOrder()
   selectedArmies.value = []
-  modifiers.value = []
   target.value = ''
 }
 function cancel() { closeOrder() }
@@ -72,7 +52,7 @@ function cancel() { closeOrder() }
         <p class="muted small">{{ tokenText }} · 有 1–2 日传令延迟，令到方行</p>
       </header>
 
-      <section v-if="!isEnvoy">
+      <section>
         <h3>一、受令部队</h3>
         <div class="chips">
           <button v-for="a in armies" :key="a.id" class="chip" :class="{ on: selectedArmies.includes(a.id) }" @click="toggleArmy(a.id)">
@@ -92,20 +72,6 @@ function cancel() { closeOrder() }
         <h3>三、目标</h3>
         <div class="chips cities">
           <button v-for="c in cities" :key="c.id" class="chip" :class="{ on: target === c.id }" @click="pickTarget(c.id)">{{ c.name }}</button>
-        </div>
-      </section>
-
-      <section v-if="!isEnvoy">
-        <h3>四、修饰（最多两项）</h3>
-        <div class="chips">
-          <button v-for="m in MODS" :key="m.id" class="chip" :class="{ on: modifiers.includes(m.id) }" @click="toggleMod(m.id)">{{ m.label }}</button>
-        </div>
-      </section>
-
-      <section v-if="currentPack().engine === 'legacy'">
-        <h3>或：外交</h3>
-        <div class="chips">
-          <button v-for="e in ENVOYS" :key="e.id" class="chip" :class="{ on: isEnvoy && target === e.id }" @click="pickEnvoy(e.id)">{{ e.label }}</button>
         </div>
       </section>
 
