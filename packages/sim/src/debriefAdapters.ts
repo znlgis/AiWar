@@ -1,10 +1,11 @@
-// 把两套引擎的状态接到同一个战报生成器上。
+// 把 ops 引擎的状态接到战报生成器上。
 //
-// legacy（围魏救赵）与 ops（其余四场）的状态结构不同，但对战报而言需要的只有
-// 六样东西：势力称呼、双方折损、城邑账本、决策账本、军令账本、日志。
-// 这两个适配器就是那层转换，让 debrief.ts 保持单一入口。
+// 战报只需要六样东西：势力称呼、双方折损、城邑账本、决策账本、军令账本、日志。
+// 这里做那层转换，让 debrief.ts 保持单一入口（只认标准形状，不认引擎）。
+// 旧引擎的 debriefForLegacy 已随 legacy 内核一起删除：站点只走 ops 一条路。
 
-import type { Campaign, GameState, OpsCampaign, OpsScore, OpsState, Score } from './index.js'
+import type { OpsCampaign, OpsScore, OpsState } from './opsTypes.js'
+import type { Score } from './types.js'
 import type { Debrief } from './debrief.js'
 import { buildDebrief, type DebriefInput } from './debrief.js'
 import { normalizeLedgers } from './ledger.js'
@@ -18,7 +19,7 @@ function sumEnemyCasualties(map: Record<string, number>, playerFaction: string):
   return total
 }
 
-/** ops 引擎（赤壁 / 淝水 / 四渡赤水 / 淮海） */
+/** ops 引擎（十场战役共用） */
 export function debriefForOps(
   state: OpsState,
   campaign: OpsCampaign,
@@ -30,11 +31,14 @@ export function debriefForOps(
   for (const [id, def] of Object.entries(campaign.factions)) factionNames[id] = def.name
   const cityOwners: Record<string, { name: string; owner: string }> = {}
   for (const city of Object.values(state.cities)) cityOwners[city.id] = { name: city.name, owner: city.owner }
+  const playerLabel = opts.playerLabel ?? factionNames[playerFaction] ?? '我军'
+  const enemyLabel = opts.enemyLabel ?? (campaign.enemyFactions.map(id => factionNames[id] ?? '敌军').join('、') || '敌军')
   const input: DebriefInput = {
     campaignId: campaign.meta.id,
-    playerLabel: opts.playerLabel ?? factionNames[playerFaction] ?? '我军',
-    enemyLabel: opts.enemyLabel ?? (campaign.enemyFactions.map(id => factionNames[id] ?? '敌军').join('、') || '敌军'),
-    score: opsScoreToScore(score, opts.playerLabel, opts.enemyLabel),
+    playerLabel,
+    enemyLabel,
+    // OpsScore 就是 Score：这里只补结算页需要的双方称呼，不再做结构搬家
+    score: { ...score, sides: { player: playerLabel, enemy: enemyLabel } } satisfies Score,
     endingId: state.endingId,
     tick: state.tick,
     abandoned: opts.abandoned === true,
@@ -50,44 +54,4 @@ export function debriefForOps(
     cityOwners,
   }
   return buildDebrief(input)
-}
-
-/** legacy 引擎（围魏救赵） */
-export function debriefForLegacy(
-  state: GameState,
-  campaign: Campaign,
-  score: Score,
-  opts: { abandoned?: boolean; playerLabel?: string; enemyLabel?: string } = {},
-): Debrief {
-  const playerFaction = campaign.playerFaction
-  const factionNames: Record<string, string> = {}
-  for (const [id, def] of Object.entries(campaign.factions)) factionNames[id] = def.name
-  const casualties = state.casualties as Record<string, number>
-  const cityOwners: Record<string, { name: string; owner: string }> = {}
-  for (const city of Object.values(state.cities)) cityOwners[city.id] = { name: city.name, owner: city.owner }
-  const input: DebriefInput = {
-    campaignId: campaign.meta.id,
-    playerLabel: opts.playerLabel ?? factionNames[playerFaction] ?? '齐军',
-    enemyLabel: opts.enemyLabel ?? factionNames.wei ?? '魏军',
-    score,
-    endingId: state.endingId,
-    tick: state.tick,
-    abandoned: opts.abandoned === true,
-    ledgers: normalizeLedgers(state),
-    casualties: {
-      player: casualties[playerFaction] ?? 0,
-      enemy: sumEnemyCasualties(casualties, playerFaction),
-    },
-    citiesTaken: state.citiesTaken,
-    log: state.log,
-    departmentNames: factionNames,
-    playerFaction,
-    cityOwners,
-  }
-  return buildDebrief(input)
-}
-
-/** OpsScore 与 Score 结构一致（同名同义），这里只补齐 sides 以便战报统一取用 */
-function opsScoreToScore(raw: OpsScore, playerLabel?: string, enemyLabel?: string): Score {
-  return { ...raw, sides: { player: playerLabel ?? '我军', enemy: enemyLabel ?? '敌军' } }
 }

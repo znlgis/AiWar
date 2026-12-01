@@ -64,8 +64,8 @@ async function copyText(): Promise<void> {
           <div class="card-head">
             <h2>战报</h2>
             <div class="head-tools">
-              <button :class="{ on: filter === 'key' }" @click="filter = 'key'">要点</button>
-              <button :class="{ on: filter === 'all' }" @click="filter = 'all'">全部</button>
+              <button :class="{ on: filter === 'key' }" :aria-pressed="filter === 'key'" @click="filter = 'key'">要点</button>
+              <button :class="{ on: filter === 'all' }" :aria-pressed="filter === 'all'" @click="filter = 'all'">全部</button>
               <button class="copy" @click="copyText">{{ copied || '复制文本' }}</button>
             </div>
           </div>

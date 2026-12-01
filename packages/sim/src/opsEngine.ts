@@ -1,4 +1,4 @@
-import type { Narrative, Report, SourceId } from './types.js'
+import type { Report, SourceId } from './types.js'
 import type {
   OpsArmyState, OpsBattle, OpsCampaign, OpsCityState, OpsNarrative, OpsRules, OpsState, OpsTask,
 } from './opsTypes.js'
@@ -870,5 +870,3 @@ export function timeoutOpsNode(state: OpsState, campaign: OpsCampaign, narrative
   addReport(state, 'court', '军前', '军议未决，逾时依令而行：' + (node.options.find(o => o.id === optionId)?.label ?? optionId) + '。此议耗去一枚军令牌。', 'high', 0, true)
   resolveOpsNode(state, campaign, narrative, rules, node.id, optionId, { timeout: true })
 }
-
-export type { OpsTask }

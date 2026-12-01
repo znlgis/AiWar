@@ -1,6 +1,6 @@
 // 通用战役引擎类型：支持任意战役（陆战/水战/20世纪战役）复用同一套推演内核。
 import type {
-  Confidence, DecisionNodeDef, Difficulty, DifficultyId, FactionId, MapTerrain, Report, ScorePart, SourceId, Trace,
+  Confidence, DecisionNodeDef, Difficulty, DifficultyId, FactionId, MapTerrain, Report, Score, SourceId, Trace,
 } from './types.js'
 import type { BattleRecord, CityRecord, ChoiceRecord, OrderRecord } from './ledger.js'
 
@@ -204,17 +204,12 @@ export interface OpsHud {
   stageText: string
 }
 
-export interface OpsScore {
-  grade: 'S' | 'A' | 'B' | 'C' | 'D'
-  total: number
-  parts: ScorePart[]
-  endingId: string
-  endingTitle: string
-  endingText: string
-  deviation: string
-  highlights: { label: string; value: string }[]
-  lines: string[]
-}
+/**
+ * 分数只有一种形状：就是 types.ts 的 Score。
+ * 保留别名只是让 ops 规则的 score() 仍在讲同一个概念，而不是第二套结构；
+ * 写成 type 别名而非空接口，免得两边字段各自漂移。
+ */
+export type OpsScore = Score
 
 export interface OpsRules {
   id: string

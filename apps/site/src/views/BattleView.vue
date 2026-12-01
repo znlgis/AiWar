@@ -76,7 +76,12 @@ function cycleSpeed(): void {
 .pressure.high { color: var(--seal); }
 .tokens { font-size: 12px; color: var(--ink-2); }
 .tokens b { color: var(--seal); font-size: 14px; }
-.ctl { border: 1px solid var(--line-2); background: #fff; border-radius: 7px; padding: 5px 11px; font-size: 12px; color: var(--ink-2); }
+.ctl {
+  border: 1px solid var(--line-2); background: #fff; border-radius: 7px; padding: 5px 11px; font-size: 12px; color: var(--ink-2);
+  /* 顶栏这排按钮在手机上只有 25px 高（实测），拇指点不准；设计口径是触控目标 ≥32px。
+     用 min-height 而不是加 padding：padding 会把按钮撑宽，390px 一行就放不下要换行。 */
+  min-height: 32px; display: inline-flex; align-items: center; justify-content: center;
+}
 .ctl.playing { border-color: var(--ink); color: var(--ink); }
 .ctl.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
 .ctl.ghost { border-color: transparent; color: var(--ink-3); }
@@ -107,7 +112,7 @@ function cycleSpeed(): void {
   .weather, .status, .pressure { font-size: 11px; }
   .tokens { font-size: 11px; }
   .tokens b { font-size: 12px; }
-  .ctl { padding: 4px 7px; font-size: 11px; border-radius: 6px; }
+  .ctl { padding: 4px 7px; font-size: 11px; border-radius: 6px; min-height: 32px; }
   .stage { grid-template-rows: 34vh minmax(0, 1fr); }
   .map-col { aspect-ratio: auto; max-height: none; }
 }

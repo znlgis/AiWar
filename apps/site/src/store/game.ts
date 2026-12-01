@@ -47,6 +47,8 @@ export function factionColor(f: FactionId): string {
   return (currentPack().campaign.factions as Record<string, { color: string }>)[f]?.color ?? '#666'
 }
 
+// Score 的 sides/highlights/lines 是可选的，OpsScore 这几个字段必填，逐字段搬过来
+// 就满足 Score，不需要 as unknown as 强转（强转会把字段写错的编译期检查一起绕过）。
 function toScore(raw: OpsScore, pack: ReturnType<typeof currentPack>): Score {
   return {
     grade: raw.grade,
@@ -59,7 +61,7 @@ function toScore(raw: OpsScore, pack: ReturnType<typeof currentPack>): Score {
     deviation: raw.deviation,
     highlights: raw.highlights,
     lines: raw.lines,
-  } as unknown as Score
+  }
 }
 
 function projectNow(abandoned = false): UiState {

@@ -59,7 +59,7 @@ function cont() {
           <span class="muted">当前：{{ selected.meta.title }}</span>
         </div>
         <div class="diff-grid">
-          <button v-for="d in diffs" :key="d.id" class="diff" :class="{ on: store.difficulty === d.id }" @click="store.difficulty = d.id">
+          <button v-for="d in diffs" :key="d.id" class="diff" :class="{ on: store.difficulty === d.id }" :aria-pressed="store.difficulty === d.id" @click="store.difficulty = d.id">
             <span class="name">{{ d.name }}</span>
             <span class="label">{{ d.label }}</span>
           </button>

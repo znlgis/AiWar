@@ -34,9 +34,10 @@ const sourceIcon: Record<string, string> = {
     <header class="panel-head">
       <h2>前线战报</h2>
       <div class="filters">
-        <button :class="{ on: filter === 'all' }" @click="filter = 'all'">全部</button>
-        <button :class="{ on: filter === 'important' }" @click="filter = 'important'">要报</button>
-        <button :class="{ on: filter === 'scout' }" @click="filter = 'scout'">斥候</button>
+        <!-- 筛选是三选一的开关组：只靠底色变化，读屏软件听不出当前选中哪个 -->
+        <button :class="{ on: filter === 'all' }" :aria-pressed="filter === 'all'" @click="filter = 'all'">全部</button>
+        <button :class="{ on: filter === 'important' }" :aria-pressed="filter === 'important'" @click="filter = 'important'">要报</button>
+        <button :class="{ on: filter === 'scout' }" :aria-pressed="filter === 'scout'" @click="filter = 'scout'">斥候</button>
       </div>
     </header>
     <div ref="feed" class="feed scroll hide-scroll" role="log" aria-live="polite" aria-relevant="additions" aria-label="前线战报流">
@@ -62,7 +63,11 @@ const sourceIcon: Record<string, string> = {
 .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
 .panel-head h2 { font-size: 15px; letter-spacing: 0.08em; }
 .filters { display: flex; gap: 4px; }
-.filters button { border: 1px solid transparent; background: transparent; color: var(--ink-3); font-size: 12px; padding: 4px 8px; border-radius: 6px; }
+.filters button {
+  border: 1px solid transparent; background: transparent; color: var(--ink-3); font-size: 12px; padding: 4px 8px; border-radius: 6px;
+  /* 手机上这排只有 26px 高，点不准；与顶栏 .ctl 用同一个下限（见 BattleView） */
+  min-height: 32px; display: inline-flex; align-items: center; justify-content: center;
+}
 .filters button.on { border-color: var(--line-2); color: var(--ink); background: var(--paper-2); }
 .feed { padding: 10px 12px 20px; flex: 1; }
 .report { border-bottom: 1px solid var(--line); padding: 10px 4px 12px; }

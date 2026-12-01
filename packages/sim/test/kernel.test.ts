@@ -1,54 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { advanceDay, applyLosses, createGame, makeRng, shortestPath } from '../src/index.js'
-import { advanceOpsDay, createOpsState, issueOpsOrder } from '../src/index.js'
-import type { Campaign, ArmyDef, CityDef, RoadDef, PathStep } from '../src/index.js'
-import type { OpsCampaign, OpsRules } from '../src/index.js'
+import {
+  advanceOpsDay, canIssueOpsOrder, createOpsState, issueOpsOrder, makeRng, resolveOpsNode,
+  shortestRoute, timeoutOpsNode, clamp,
+} from '../src/index.js'
+import type { OpsCampaign, OpsNarrative, OpsRules, OpsState } from '../src/index.js'
 
-const roads: RoadDef[] = [
-  { id: 'a-b', from: 'a', to: 'b', days: 2 },
-  { id: 'b-c', from: 'b', to: 'c', days: 3 },
-  { id: 'a-c', from: 'a', to: 'c', days: 9 },
-]
-const cities: CityDef[] = [
-  { id: 'a', name: 'A', x: 0, y: 0, kind: 'capital', owner: 'qi', wall: 2, garrison: 1000, grain: 30 },
-  { id: 'b', name: 'B', x: 10, y: 0, kind: 'city', owner: 'wei', wall: 2, garrison: 1000, grain: 30 },
-  { id: 'c', name: 'C', x: 20, y: 0, kind: 'city', owner: 'zhao', wall: 2, garrison: 1000, grain: 30 },
-]
-const armies: ArmyDef[] = [
-  { id: 'qi-1', name: '中军', faction: 'qi', commander: '田忌', troops: { chariot: 1000, infantry: 5000, cavalry: 500, crossbow: 500 }, morale: 70, fatigue: 10, training: 1, foodDays: 20, city: 'a' },
-  { id: 'wei-1', name: '魏军', faction: 'wei', commander: '庞涓', troops: { chariot: 1000, infantry: 5000, cavalry: 500, crossbow: 500 }, morale: 70, fatigue: 10, training: 1, foodDays: 20, city: 'b' },
-]
-const campaign = {
-  meta: {
-    id: 'test', title: 'T', subtitle: '', dateLabel: '', startLabel: '', background: '', objective: '', infoTip: '', history: [], disclaimer: '',
-  },
-  playerFaction: 'qi',
-  maxTicks: 30,
-  factions: {
-    qi: { name: '齐', color: '#000', short: '齐' }, wei: { name: '魏', color: '#111', short: '魏' },
-    zhao: { name: '赵', color: '#222', short: '赵' }, song: { name: '宋', color: '#333', short: '宋' },
-    wei_state: { name: '卫', color: '#444', short: '卫' }, chu: { name: '楚', color: '#555', short: '楚' },
-    qin: { name: '秦', color: '#666', short: '秦' },
-  },
-  cities, roads, armies, decisions: [],
-  difficulty: {
-    hist: { id: 'hist', name: '史实', label: '', intelDelay: 1, strengthError: 0.2, falseReportPerTenDays: 0, scoutEfficiency: 1.3, enemyIntelQuality: 0.8, feintBreakChance: 0.02, decisionSeconds: 120, supplyFactor: 0.9, scoreFactor: 0.92, defaultQuality: 0.9 },
-    normal: { id: 'normal', name: '普通', label: '', intelDelay: 2, strengthError: 0.35, falseReportPerTenDays: 0.5, scoutEfficiency: 1, enemyIntelQuality: 1, feintBreakChance: 0.12, decisionSeconds: 100, supplyFactor: 1, scoreFactor: 1, defaultQuality: 0.65 },
-    hard: { id: 'hard', name: '困难', label: '', intelDelay: 3, strengthError: 0.5, falseReportPerTenDays: 1.2, scoutEfficiency: 0.8, enemyIntelQuality: 1.2, feintBreakChance: 0.32, decisionSeconds: 80, supplyFactor: 1.1, scoreFactor: 1.08, defaultQuality: 0.35 },
-    hell: { id: 'hell', name: '地狱', label: '', intelDelay: 4, strengthError: 0.65, falseReportPerTenDays: 2, scoutEfficiency: 0.65, enemyIntelQuality: 1.4, feintBreakChance: 0.5, decisionSeconds: 60, supplyFactor: 1.25, scoreFactor: 1.15, defaultQuality: 0.1 },
-  },
-  balance: { battleIntensity: 0.09, ambushMultiplier: 2.3, wallDefense: 1, foodConsumption: 1, resupplyDays: 4, maxFoodDays: 42, routTroopRatio: 0.62, routMorale: 30, desertionPerDay: 0.01, siegeGarrisonLoss: 0.008, siegeGrainLoss: 0.9, weiPressurePerThreat: 1, weiPressureDecay: 0.45, returnOrderThreshold: 42, zhaoFallRatio: 0.22 },
-  roles: { weiFieldArmy: 'wei-1', zhaoCapital: 'c', weiCapital: 'b', zhaoNorth: 'c', qiStaging: 'a', ambushSites: [] },
-  weights: { objective: 30, weiLoss: 20, qiPreserve: 15, zhaoSurvive: 10, cities: 10, diplomacy: 5, logistics: 5, historyEcho: 5 },
-} as Campaign
+// 内核只剩 ops 一条路径，测试的职责也随之收窄：
+// 这里只钉「主循环不变量」与「纯函数口径」，战役平衡交给 packages/content 的回归。
 
-const narrator = {
-  line: () => '',
-  ending: () => ({ title: '', text: '' }),
-}
-
-// ---- ops 引擎：主循环不变量 ----
-const opsCampaign = {
+const opsCampaign: OpsCampaign = {
   meta: {
     id: 'ops-test', title: 'T', subtitle: '', era: '', premise: '', dateLabel: '', startLabel: '',
     playerRole: '', background: '', objective: '', infoTip: '', dossier: [], disclaimer: '',
@@ -68,7 +28,7 @@ const opsCampaign = {
     { id: 'b-far', from: 'b', to: 'far', days: 4, kind: 'road' },
   ],
   armies: [{ id: 'red-1', name: '红一', faction: 'red', commander: 'X', troops: 10000, type: 'infantry', morale: 80, fatigue: 0, training: 1, foodDays: 30, city: 'a' }],
-  decisions: [],
+  decisions: [{ id: 'n1', title: '军议', prompt: '打不打？', options: [{ id: 'opt1', label: '进攻', desc: '' }, { id: 'opt2', label: '固守', desc: '' }], defaultOption: 'opt1' }],
   difficulty: {
     hist: { id: 'hist', name: '史实', label: '', intelDelay: 1, strengthError: 0.2, falseReportPerTenDays: 0, scoutEfficiency: 1, enemyIntelQuality: 1, feintBreakChance: 0.1, decisionSeconds: 60, supplyFactor: 1, scoreFactor: 1, defaultQuality: 0.8 },
     normal: { id: 'normal', name: '普通', label: '', intelDelay: 2, strengthError: 0.3, falseReportPerTenDays: 0.5, scoutEfficiency: 1, enemyIntelQuality: 1, feintBreakChance: 0.2, decisionSeconds: 60, supplyFactor: 1, scoreFactor: 1, defaultQuality: 0.6 },
@@ -78,21 +38,28 @@ const opsCampaign = {
   balance: { battleIntensity: 0.1, ambushMultiplier: 2, routTroopRatio: 0.5, routMorale: 25, supplyFactor: 1, maxFoodDays: 40, resupplyDays: 3, siegeGarrisonLoss: 0.01, siegeGrainLoss: 1, desertionPerDay: 0.01 },
   weather: [{ id: 'clear', label: '晴' }],
   rulesId: 'ops-test',
-} as unknown as OpsCampaign
+}
 
-const opsRules = {
+// 规则桩：Score 与 OpsScore 合并后，这里不再需要 as unknown as 强转，
+// 少写的可选字段（highlights/lines）由类型自己承认。
+const opsRules: OpsRules = {
   id: 'ops-test',
   opening: () => {},
   triggerNode: () => null,
   applyDecision: () => {},
   aiTick: () => {},
   checkEnd: () => {},
-  score: () => ({ grade: 'B', total: 50, parts: [], endingId: 'x', endingTitle: '', endingText: '', deviation: '', highlights: [], lines: [] }),
-} as unknown as OpsRules
+  score: () => ({ grade: 'B', total: 50, parts: [], endingId: 'x', endingTitle: '', endingText: '', deviation: '' }),
+}
 
+const narrator: OpsNarrative = { line: () => '' }
 
-describe('kernel', () => {
-  it('uses deterministic rng per domain and tick', () => {
+function freshState(seed = 1): OpsState {
+  return createOpsState(opsCampaign, 'normal', seed)
+}
+
+describe('内核纯函数', () => {
+  it('确定性随机按 domain 与 salt 分叉，同参同值', () => {
     const a = makeRng(42, 1)
     const b = makeRng(42, 1)
     const c = makeRng(42, 2)
@@ -101,35 +68,21 @@ describe('kernel', () => {
     expect(a('combat', 1)).not.toBe(a('combat', 2))
   })
 
-  it('finds shortest path by road days', () => {
-    expect(shortestPath(roads, 'a', 'c').map((s: PathStep) => s.city)).toEqual(['b', 'c'])
+  it('clamp 夹在区间内', () => {
+    expect(clamp(-1, 0, 3)).toBe(0)
+    expect(clamp(9, 0, 3)).toBe(3)
+    expect(clamp(2, 0, 3)).toBe(2)
   })
 
-  it('applies proportional losses without going negative', () => {
-    const state = createGame({ campaign, difficulty: 'normal', seed: 1 })
-    const army = state.armies['qi-1']!
-    const lost = applyLosses(army, 0.5)
-    expect(lost).toBe(3500)
-    expect(army.troops.infantry).toBe(2500)
-    applyLosses(army, 2)
-    expect(army.troops.infantry).toBe(0)
-  })
-
-  it('takes playerFaction from the campaign instead of hardcoding qi', () => {
-    // 内核曾把 playerFaction 写死成 'qi'，任何换了阵营 id 的战役都会指挥错人
-    const renamed = { ...campaign, playerFaction: 'zhao' } as Campaign
-    const state = createGame({ campaign: renamed, difficulty: 'normal', seed: 3 })
-    expect(state.playerFaction).toBe('zhao')
-  })
-
-  it('advances days and keeps state serializable', () => {
-    const state = createGame({ campaign, difficulty: 'normal', seed: 7 })
-    for (let i = 0; i < 10 && !state.over; i++) {
-      advanceDay(state, campaign, narrator)
-      if (state.pendingNode) state.pendingNode = null
-    }
-    expect(state.tick).toBe(10)
-    expect(() => JSON.stringify(state)).not.toThrow()
+  it('最短路按路程天数选路，不按跳数', () => {
+    // a→c 直连 9 日，绕 b 只要 2+3=5 日：按天数走才不会被直连骗过去
+    const roads = [
+      { id: 'a-c', from: 'a', to: 'c', days: 9, kind: 'road' as const },
+      { id: 'a-b', from: 'a', to: 'b', days: 2, kind: 'road' as const },
+      { id: 'b-c', from: 'b', to: 'c', days: 3, kind: 'road' as const },
+    ]
+    expect(shortestRoute(roads, 'a', 'c')).toEqual(['b', 'c'])
+    expect(shortestRoute(roads, 'a', 'z')).toEqual([])
   })
 })
 
@@ -137,10 +90,9 @@ describe('ops 主循环不变量', () => {
   it('每支部队一天只推进一次（aiTick 前后的两次 moveArmies 不能叠加）', () => {
     // 回归：advanceOpsDay 在 aiTick 前后各调一次 moveArmies，若不设闸，
     // 先动过的部队当天会走两段路，实际行军速度翻倍。
-    const state = createOpsState(opsCampaign, 'normal', 1)
+    const state = freshState()
     issueOpsOrder(state, { task: 'march', armyIds: ['red-1'], target: 'far' })
     const army = state.armies['red-1']!
-    const narrator = { line: () => '' }
     // 第 1 日：命令当日生效并开始行进（a→b，4 日路程）
     advanceOpsDay(state, opsCampaign, narrator, opsRules)
     expect(army.pos.kind).toBe('road')
@@ -154,5 +106,61 @@ describe('ops 主循环不变量', () => {
     advanceOpsDay(state, opsCampaign, narrator, opsRules)
     expect(army.pos.kind).toBe('city')
     expect(army.pos.kind === 'city' ? army.pos.city : '').toBe('b')
+  })
+
+  it('军令消耗军令牌，驻守不消耗；令牌耗尽后只能驻守', () => {
+    const state = freshState()
+    expect(state.tokens).toBe(2)
+    issueOpsOrder(state, { task: 'hold', armyIds: ['red-1'] })
+    expect(state.tokens).toBe(2)
+    issueOpsOrder(state, { task: 'march', armyIds: ['red-1'], target: 'b' })
+    expect(state.tokens).toBe(1)
+    issueOpsOrder(state, { task: 'march', armyIds: ['red-1'], target: 'b' })
+    expect(state.tokens).toBe(0)
+    expect(canIssueOpsOrder(state, { task: 'march', armyIds: ['red-1'], target: 'b' })).toBe('没有可用的军令牌')
+    expect(canIssueOpsOrder(state, { task: 'hold', armyIds: ['red-1'] })).toBeNull()
+  })
+
+  it('同 seed 同操作得到同一状态（读档复算的前提）', () => {
+    const run = (): string => {
+      const state = freshState(7)
+      issueOpsOrder(state, { task: 'march', armyIds: ['red-1'], target: 'far' })
+      for (let i = 0; i < 3; i++) advanceOpsDay(state, opsCampaign, narrator, opsRules)
+      return JSON.stringify(state)
+    }
+    expect(run()).toBe(run())
+  })
+
+  it('战役结束后不再推进', () => {
+    const state = freshState()
+    state.over = true
+    const tick = state.tick
+    const r = advanceOpsDay(state, opsCampaign, narrator, opsRules)
+    expect(r.over).toBe(true)
+    expect(state.tick).toBe(tick)
+  })
+})
+
+describe('决策节点', () => {
+  it('同一节点只结算一次，账本只记一条', () => {
+    const state = freshState()
+    state.pendingNode = 'n1'
+    expect(resolveOpsNode(state, opsCampaign, narrator, opsRules, 'n1', 'opt2')).toBe(true)
+    expect(state.pendingNode).toBeNull()
+    expect(state.resolvedNodes).toEqual(['n1'])
+    expect(state.choiceLog).toHaveLength(1)
+    // 重复结算必须被挡掉：否则日志/账本会被同一次选择刷屏
+    expect(resolveOpsNode(state, opsCampaign, narrator, opsRules, 'n1', 'opt2')).toBe(false)
+    expect(state.choiceLog).toHaveLength(1)
+  })
+
+  it('逾时结算按默认方案执行，但要付一枚军令牌', () => {
+    const state = freshState()
+    state.pendingNode = 'n1'
+    const before = state.tokens
+    timeoutOpsNode(state, opsCampaign, narrator, opsRules)
+    expect(state.tokens).toBe(before - 1)
+    expect(state.pendingNode).toBeNull()
+    expect(state.choiceLog[0]).toMatchObject({ nodeId: 'n1', optionId: 'opt1', timeout: true })
   })
 })

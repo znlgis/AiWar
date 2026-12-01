@@ -1,27 +1,51 @@
-export * from './types.js'
-export * from './rng.js'
-export * from './state.js'
-export * from './map.js'
-export * from './orders.js'
-export * from './reports.js'
-export * from './ledger.js'
-export * from './debrief.js'
-export * from './debriefAdapters.js'
-export * from './battle.js'
-export * from './logistics.js'
-export * from './politics.js'
-export * from './ai.js'
-export * from './engine.js'
-export * from './save.js'
-export * from './scoring.js'
-export * from './nodes.js'
-export * from './opsTypes.js'
-export { registerRules, getRules, listRuleIds } from './gameRules.js'
+// @aiwar/sim 的公开导出面：只有 ops 一条引擎路径 + 战报生成 + 共享类型。
+//
+// 刻意不用 export *：通配导出会把模块内部的实现细节（以及将来的 legacy 残留）
+// 一起漏给 content 与 UI，等发现时已经有人依赖上了。这里每一个名字都是契约。
+
+// ---- 共享类型（content / UI / 战报共用） ----
+export type {
+  Confidence, DecisionNodeDef, DecisionOptionDef, Difficulty, DifficultyId, FactionId,
+  MapTerrain, Report, Score, ScorePart, SourceId, Trace,
+} from './types.js'
+
+// ---- ops 引擎的类型 ----
+export type {
+  OpsArmyDef, OpsArmyState, OpsBalance, OpsBattle, OpsCampaign, OpsCampaignMeta, OpsCityDef,
+  OpsCityState, OpsHud, OpsNarrative, OpsOrder, OpsRoadDef, OpsRules, OpsScore, OpsState,
+  OpsTask, OpsTerrain, OpsTroopType,
+} from './opsTypes.js'
+
+// ---- 旧名字的别名：站点的军令面板仍按 Task / OrderDraft 取类型 ----
+// 只做别名不做新结构，避免出现「两份长得一样、语义不同」的军令类型。
+export type { OpsOrderDraft as OrderDraft, OpsOrderDraft } from './opsEngine.js'
+export type { OpsTask as Task } from './opsTypes.js'
+
+// ---- 账本（只增不删的记录，战报的数据源） ----
+export type { BattleRecord, ChoiceRecord, CityRecord, Ledgers, OrderRecord } from './ledger.js'
 export {
-  createOpsState, totalTroops, armiesAt, armiesOf, playerArmies, addReport, say, fallbackText, isHostile,
-  damageArmy, armyPower, OPS_TASK_LABELS, canIssueOpsOrder, issueOpsOrder, applyOpsOrders,
-  shortestRoute, moveArmies, intelTick, detectBattles, siegeTick as siegeTickOps,
-  logisticsTick as logisticsTickOps, advanceOpsDay, resolveOpsNode, timeoutOpsNode,
+  emptyLedgers, lossBand, lossSeverity, normalizeLedgers, recordBattle, recordChoice, recordCity, recordOrder,
+} from './ledger.js'
+
+// ---- 确定性随机与数值工具 ----
+export type { Rng } from './rng.js'
+export { clamp, makeRng } from './rng.js'
+
+// ---- 战报与战役分析 ----
+export type {
+  Debrief, DebriefBattle, DebriefCity, DebriefDecision, DebriefInput, DebriefLine, DebriefMetric, DebriefVerdict,
+} from './debrief.js'
+export { buildDebrief, debriefToText, verdictOf } from './debrief.js'
+export { debriefForOps } from './debriefAdapters.js'
+
+// ---- ops 引擎的推演入口 ----
+export {
+  addReport, advanceOpsDay, applyOpsOrders, armiesAt, armiesOf, armyPower, canIssueOpsOrder,
+  createOpsState, damageArmy, detectBattles, fallbackText, intelTick, isHostile, issueOpsOrder,
+  logisticsTick as logisticsTickOps, moveArmies, OPS_TASK_LABELS, playerArmies, resolveOpsNode,
+  say, shortestRoute, siegeTick as siegeTickOps, timeoutOpsNode, totalTroops,
 } from './opsEngine.js'
-export type { OpsOrderDraft } from './opsEngine.js'
 export { battleTick as battleTickOps } from './opsEngine.js'
+
+// ---- 战役规则注册表（content 在模块加载时登记） ----
+export { getRules, listRuleIds, registerRules } from './gameRules.js'

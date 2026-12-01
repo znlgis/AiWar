@@ -1,13 +1,7 @@
-import { guilingCampaign } from './ops/guiling-353bc/data.js'
-import guilingRules from './ops/guiling-353bc/rules.js'
-import { makeOpsNarrator } from './ops/narrator.js'
-import { GUILING_CORPUS } from './ops/guiling-353bc/corpus.js'
-
-// 旧引擎的围魏救赵内容包已迁入 ops（packages/content/src/ops/guiling-353bc/）。
-// 这里的导出保持给测试与站点用：默认战役仍是围魏救赵（时间最早、规则最简单）。
-export const narrator = makeOpsNarrator(GUILING_CORPUS)
-export const corpus = GUILING_CORPUS
-export const campaigns = [guilingCampaign]
-export const defaultCampaign = guilingCampaign
-export { guilingCampaign, guilingRules }
+// @aiwar/content 的对外出口。
+//
+// 这里只导出 packs（十役的 campaign + rules + narrative 装配结果）。历史上还导出一份
+// 单战役的 narrator / corpus / campaigns / defaultCampaign（围魏救赵专用），是旧引擎时代的
+// 遗留面：十战统一之后站点只经 PACKS / getPack 取内容，测试也是直接从 ./ops/... 取，
+// 那组导出一个消费者都没有。留着它只会让后来者以为「还有第二条内容入口」。
 export * from './packs.js'

@@ -20,7 +20,6 @@ const draft = computed<OrderDraft>(() => ({
   task: task.value,
   armyIds: selectedArmies.value,
   target: target.value || undefined,
-  modifier: [],
 }))
 const preview = computed(() => orderPreview(draft.value))
 const tokenText = computed(() => task.value === 'hold' ? '驻守不耗军令牌' : '消耗 1 枚军令牌')

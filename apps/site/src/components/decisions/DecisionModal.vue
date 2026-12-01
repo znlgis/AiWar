@@ -57,6 +57,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKeydown) })
           :key="opt.id"
           class="option"
           :class="{ selected: selected === opt.id, recommended: opt.recommended }"
+          :aria-pressed="selected === opt.id"
           @click="selected = opt.id"
         >
           <span class="index">{{ String.fromCharCode(65 + i) }}</span>
