@@ -1,6 +1,7 @@
 import type {
   OpsCampaign, OpsCityDef, OpsRoadDef, OpsArmyDef, DecisionNodeDef, Difficulty, DifficultyId,
 } from '@aiwar/sim'
+import { difficultyOf } from '../difficulty.js'
 
 // 塔山阻击战（1948 年 10 月）：辽西走廊最窄处的 14 个点。
 // 坐标以简报给定的 14 城表为底：只把高桥、铁路桥两处各挪了十余像素，因为原值
@@ -143,12 +144,22 @@ const decisions: DecisionNodeDef[] = [
 ]
 
 // 难度：只改情报、补给与决策时限，scoreFactor 一律 1.0（见 docs/09 §2.7）。
-const difficulty: Record<DifficultyId, Difficulty> = {
-  hist: { id: 'hist', name: '史实', scoreFactor: 1, label: '情报及时，敌军按原计划逐次投入', intelDelay: 1, strengthError: 0.15, falseReportPerTenDays: 0.15, scoutEfficiency: 1.2, enemyIntelQuality: 0.8, feintBreakChance: 0.15, decisionSeconds: 120, supplyFactor: 0.9, defaultQuality: 0.9 },
-  normal: { id: 'normal', name: '常规', scoreFactor: 1, label: '情报略有延迟，敌军会调整主攻方向', intelDelay: 2, strengthError: 0.26, falseReportPerTenDays: 0.4, scoutEfficiency: 1, enemyIntelQuality: 1, feintBreakChance: 0.25, decisionSeconds: 100, supplyFactor: 1, defaultQuality: 0.7 },
-  hard: { id: 'hard', name: '困难', scoreFactor: 1, label: '假报增多，敌军援兵到得更快', intelDelay: 3, strengthError: 0.4, falseReportPerTenDays: 1, scoutEfficiency: 0.85, enemyIntelQuality: 1.2, feintBreakChance: 0.4, decisionSeconds: 80, supplyFactor: 1.1, defaultQuality: 0.4 },
-  hell: { id: 'hell', name: '地狱', scoreFactor: 1, label: '情报含混，敌军不惜代价连续猛攻', intelDelay: 4, strengthError: 0.55, falseReportPerTenDays: 1.8, scoutEfficiency: 0.7, enemyIntelQuality: 1.4, feintBreakChance: 0.55, decisionSeconds: 60, supplyFactor: 1.2, defaultQuality: 0.15 },
-}
+// 塔山的四档数值是逐条调过的（阻击战对情报噪声尤其敏感），因此每档都写覆盖，
+// 不套用通用档位：把这一役的数值和别的役混在一起，难度梯度会失真。
+const difficulty = difficultyOf(
+  {
+    hist: '情报及时，敌军按原计划逐次投入',
+    normal: '情报略有延迟，敌军会调整主攻方向',
+    hard: '假报增多，敌军援兵到得更快',
+    hell: '情报含混，敌军不惜代价连续猛攻',
+  },
+  {
+    hist: { name: '史实', strengthError: 0.15, falseReportPerTenDays: 0.15, scoutEfficiency: 1.2, feintBreakChance: 0.15 },
+    normal: { name: '常规', strengthError: 0.26, falseReportPerTenDays: 0.4, enemyIntelQuality: 1, feintBreakChance: 0.25, supplyFactor: 1, defaultQuality: 0.7 },
+    hard: { name: '困难', strengthError: 0.4, falseReportPerTenDays: 1, scoutEfficiency: 0.85, feintBreakChance: 0.4, defaultQuality: 0.4 },
+    hell: { name: '地狱', strengthError: 0.55, falseReportPerTenDays: 1.8, scoutEfficiency: 0.7, feintBreakChance: 0.55, supplyFactor: 1.2, defaultQuality: 0.15 },
+  },
+)
 
 export const tashanCampaign: OpsCampaign = {
   meta: {

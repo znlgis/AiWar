@@ -1,6 +1,7 @@
 import type {
-  DecisionNodeDef, Difficulty, DifficultyId, MapTerrain, OpsArmyDef, OpsCampaign, OpsCityDef, OpsRoadDef,
+  DecisionNodeDef, MapTerrain, OpsArmyDef, OpsCampaign, OpsCityDef, OpsRoadDef,
 } from '@aiwar/sim'
+import { difficultyOf } from '../difficulty.js'
 
 // 十六座城邑的坐标、归属、墙高与存粮照 legacy 版原样搬入，只补 `terrain`：
 // 桂陵是山道上的隘口，安邑、少梁在太行—河西的山地里，鄄、陈、襄陵临水。
@@ -202,28 +203,21 @@ const decisions: DecisionNodeDef[] = [
 
 // 难度不放大分数（scoreFactor 一律 1）：四档的差别只在情报质量、决策窗口、补给消耗，
 // 以及 rules.ts 里按 state.difficulty 读取的「识破佯动」概率（feintBreakChance）。
-const difficulty: Record<DifficultyId, Difficulty> = {
-  hist: {
-    id: 'hist', name: '史实', label: '更准的情报，更宽的决策窗口', intelDelay: 1, strengthError: 0.2,
-    falseReportPerTenDays: 0, scoutEfficiency: 1.3, enemyIntelQuality: 0.8, feintBreakChance: 0.06,
-    decisionSeconds: 120, supplyFactor: 0.9, scoreFactor: 1, defaultQuality: 0.9,
+const difficulty = difficultyOf(
+  {
+    hist: '更准的情报，更宽的决策窗口',
+    normal: '情报有噪声，魏军会用计',
+    hard: '假报增多，魏军会识破佯动',
+    hell: '情报含混，魏军会反设伏',
   },
-  normal: {
-    id: 'normal', name: '普通', label: '情报有噪声，魏军会用计', intelDelay: 2, strengthError: 0.35,
-    falseReportPerTenDays: 0.5, scoutEfficiency: 1.0, enemyIntelQuality: 1.0, feintBreakChance: 0.16,
-    decisionSeconds: 100, supplyFactor: 1.0, scoreFactor: 1, defaultQuality: 0.65,
+  {
+    // 魏军对本役的核心赌局（佯动是否被识破）特别敏感：四档都调高了 feintBreakChance
+    hist: { feintBreakChance: 0.06 },
+    normal: { feintBreakChance: 0.16 },
+    hard: { feintBreakChance: 0.34 },
+    hell: { feintBreakChance: 0.5 },
   },
-  hard: {
-    id: 'hard', name: '困难', label: '假报增多，魏军会识破佯动', intelDelay: 3, strengthError: 0.5,
-    falseReportPerTenDays: 1.2, scoutEfficiency: 0.8, enemyIntelQuality: 1.2, feintBreakChance: 0.34,
-    decisionSeconds: 80, supplyFactor: 1.1, scoreFactor: 1, defaultQuality: 0.35,
-  },
-  hell: {
-    id: 'hell', name: '地狱', label: '情报含混，魏军会反设伏', intelDelay: 4, strengthError: 0.65,
-    falseReportPerTenDays: 2, scoutEfficiency: 0.65, enemyIntelQuality: 1.4, feintBreakChance: 0.5,
-    decisionSeconds: 60, supplyFactor: 1.25, scoreFactor: 1, defaultQuality: 0.1,
-  },
-}
+)
 
 export const guilingCampaign: OpsCampaign = {
   meta: {

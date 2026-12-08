@@ -1,4 +1,5 @@
-import type { OpsCampaign, OpsCityDef, OpsRoadDef, OpsArmyDef, DecisionNodeDef, Difficulty, DifficultyId, MapTerrain } from '@aiwar/sim'
+import type { OpsCampaign, OpsCityDef, OpsRoadDef, OpsArmyDef, DecisionNodeDef, MapTerrain } from '@aiwar/sim'
+import { difficultyOf } from '../difficulty.js'
 
 // 长平之战（前 260）地图按档案第 3 节的坐标表照抄：西起咸阳、东至邯郸，北到晋阳、离石，
 // 南接洛邑、荥阳。十七城分属秦（咸阳、栎阳、安邑、野王、高都）、赵（上党诸城、邯郸、
@@ -147,12 +148,16 @@ const decisions: DecisionNodeDef[] = [
   },
 ]
 
-const difficulty: Record<DifficultyId, Difficulty> = {
-  hist: { id: 'hist', name: '史实', scoreFactor: 1, label: '庙堂催战最急，秦军奇兵按史实路线出动', intelDelay: 1, strengthError: 0.2, falseReportPerTenDays: 0, scoutEfficiency: 1.3, enemyIntelQuality: 0.8, feintBreakChance: 0.05, decisionSeconds: 120, supplyFactor: 0.9, defaultQuality: 0.9 },
-  normal: { id: 'normal', name: '普通', scoreFactor: 1.0, label: '秦军虚报兵力，催战按旬日至', intelDelay: 2, strengthError: 0.35, falseReportPerTenDays: 0.5, scoutEfficiency: 1.0, enemyIntelQuality: 1.0, feintBreakChance: 0.2, decisionSeconds: 100, supplyFactor: 1.0, defaultQuality: 0.65 },
-  hard: { id: 'hard', name: '困难', scoreFactor: 1.0, label: '奇兵行踪难明，粮道耗损更速', intelDelay: 3, strengthError: 0.5, falseReportPerTenDays: 1.2, scoutEfficiency: 0.8, enemyIntelQuality: 1.2, feintBreakChance: 0.4, decisionSeconds: 80, supplyFactor: 1.1, defaultQuality: 0.35 },
-  hell: { id: 'hell', name: '地狱', scoreFactor: 1.0, label: '情报含混，庙堂催战日急', intelDelay: 4, strengthError: 0.65, falseReportPerTenDays: 2, scoutEfficiency: 0.65, enemyIntelQuality: 1.4, feintBreakChance: 0.6, decisionSeconds: 60, supplyFactor: 1.2, defaultQuality: 0.1 },
-}
+const difficulty = difficultyOf(
+  {
+    hist: '庙堂催战最急，秦军奇兵按史实路线出动',
+    normal: '秦军虚报兵力，催战按旬日至',
+    hard: '奇兵行踪难明，粮道耗损更速',
+    hell: '情报含混，庙堂催战日急',
+  },
+  // 长平是战国，转运比其它役更吃力：地狱档的补给系数压到 1.2
+  { hell: { supplyFactor: 1.2 } },
+)
 
 const terrain: MapTerrain[] = [
   { kind: 'ridge', name: '太行山', points: [[300, 250], [345, 300], [370, 360], [400, 430], [430, 500]], weight: 2 },

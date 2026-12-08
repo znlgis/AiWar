@@ -1,6 +1,7 @@
 import type {
   MapTerrain, OpsArmyDef, OpsCampaign, OpsCityDef, OpsRoadDef, DecisionNodeDef, Difficulty, DifficultyId,
 } from '@aiwar/sim'
+import { difficultyOf } from '../difficulty.js'
 
 // 城邑 16 座照 docs/09 §3.3 的坐标表铺设。其中大凌河、小凌河、杏山、塔山、连山、中后所、前屯
 // 七处按 §2.3「任意两城间距 ≥ 55」做了 5–15 像素的微调：原表里小凌河—松山（50）、松山—杏山（54）、
@@ -139,12 +140,12 @@ const decisions: DecisionNodeDef[] = [
 ]
 
 // 四档难度的差别只体现在情报与决策窗口，scoreFactor 一律 1.0（docs/09 §2.7）。
-const difficulty: Record<DifficultyId, Difficulty> = {
-  hist: { id: 'hist', name: '史实', scoreFactor: 1, label: '情报较准，敌军调度较慢', intelDelay: 1, strengthError: 0.2, falseReportPerTenDays: 0, scoutEfficiency: 1.3, enemyIntelQuality: 0.8, feintBreakChance: 0.05, decisionSeconds: 120, supplyFactor: 0.9, defaultQuality: 0.9 },
-  normal: { id: 'normal', name: '普通', scoreFactor: 1, label: '情报有噪声，敌军会试攻', intelDelay: 2, strengthError: 0.35, falseReportPerTenDays: 0.5, scoutEfficiency: 1.0, enemyIntelQuality: 1.0, feintBreakChance: 0.2, decisionSeconds: 100, supplyFactor: 1.0, defaultQuality: 0.65 },
-  hard: { id: 'hard', name: '困难', scoreFactor: 1, label: '假报增多，敌军攻城更急', intelDelay: 3, strengthError: 0.5, falseReportPerTenDays: 1.2, scoutEfficiency: 0.8, enemyIntelQuality: 1.2, feintBreakChance: 0.4, decisionSeconds: 80, supplyFactor: 1.1, defaultQuality: 0.35 },
-  hell: { id: 'hell', name: '地狱', scoreFactor: 1, label: '情报含混，敌军不肯轻退', intelDelay: 4, strengthError: 0.65, falseReportPerTenDays: 2, scoutEfficiency: 0.65, enemyIntelQuality: 1.4, feintBreakChance: 0.6, decisionSeconds: 60, supplyFactor: 1.25, defaultQuality: 0.1 },
-}
+const difficulty = difficultyOf({
+  hist: '情报较准，敌军调度较慢',
+  normal: '情报有噪声，敌军会试攻',
+  hard: '假报增多，敌军攻城更急',
+  hell: '情报含混，敌军不肯轻退',
+})
 
 // 纯渲染用的地形：辽河、大凌河、小凌河、松岭、渤海湾、山海关。
 const terrain: MapTerrain[] = [

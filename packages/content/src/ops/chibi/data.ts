@@ -1,4 +1,5 @@
 import type { OpsCampaign, OpsCityDef, OpsRoadDef, OpsArmyDef, DecisionNodeDef, Difficulty, DifficultyId } from '@aiwar/sim'
+import { difficultyOf } from '../difficulty.js'
 
 // 地图节点按档案第 3 节与荆襄—江夏—淮南的实际水系铺开：
 // 北线襄阳—荆门—江陵一线是曹军后镇，中线汉水（汉津）是南北联络，南线赤壁—乌林是决战
@@ -217,12 +218,16 @@ const decisions: DecisionNodeDef[] = [
   },
 ]
 
-const difficulty: Record<DifficultyId, Difficulty> = {
-  hist: { id: 'hist', name: '史实', scoreFactor: 1, label: '情报较准，曹军轻敌', intelDelay: 1, strengthError: 0.2, falseReportPerTenDays: 0, scoutEfficiency: 1.3, enemyIntelQuality: 0.8, feintBreakChance: 0.05, decisionSeconds: 120, supplyFactor: 0.9, defaultQuality: 0.9 },
-  normal: { id: 'normal', name: '普通', scoreFactor: 1.0, label: '情报有噪声，曹军会试探', intelDelay: 2, strengthError: 0.35, falseReportPerTenDays: 0.5, scoutEfficiency: 1.0, enemyIntelQuality: 1.0, feintBreakChance: 0.2, decisionSeconds: 100, supplyFactor: 1.0, defaultQuality: 0.65 },
-  hard: { id: 'hard', name: '困难', scoreFactor: 1.04, label: '假报增多，曹军有防备', intelDelay: 3, strengthError: 0.5, falseReportPerTenDays: 1.2, scoutEfficiency: 0.8, enemyIntelQuality: 1.2, feintBreakChance: 0.4, decisionSeconds: 80, supplyFactor: 1.1, defaultQuality: 0.35 },
-  hell: { id: 'hell', name: '地狱', scoreFactor: 1.08, label: '情报含混，风向难测', intelDelay: 4, strengthError: 0.65, falseReportPerTenDays: 2, scoutEfficiency: 0.65, enemyIntelQuality: 1.4, feintBreakChance: 0.6, decisionSeconds: 60, supplyFactor: 1.25, defaultQuality: 0.1 },
-}
+const difficulty = difficultyOf(
+  {
+    hist: '情报较准，曹军轻敌',
+    normal: '情报有噪声，曹军会试探',
+    hard: '假报增多，曹军有防备',
+    hell: '情报含混，风向难测',
+  },
+  // 赤壁的分数本就偏高：困难/地狱各加 4%／8% 的结算系数，把 S 门槛拉回与其它役同一难度
+  { hard: { scoreFactor: 1.04 }, hell: { scoreFactor: 1.08 } },
+)
 
 export const chibiCampaign: OpsCampaign = {
   meta: {
