@@ -1,100 +1,24 @@
-import type {
-  OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, OpsTask, ScorePart, SourceId,
-} from '@aiwar/sim'
-import { armiesOf, addReport, shortestRoute, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import type { OpsRules, OpsScore, ScorePart } from '@aiwar/sim'
+import { addReport, armiesOf, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import {
+  armyById as army, atCity, bump as bumpKit, dedupeLines as dedupe, distCity as dist,
+  endState as end, fatigueOf, holdAll, moraleOf, moveToward, orderAll, orderToMarch as orderTo,
+  playerTroops, saySoft,
+} from '../kit.js'
 import { FEISHUI_CORPUS } from './corpus.js'
-
-// ---------------- 通用小工具 ----------------
-function army(state: OpsState, id: string): OpsArmyState | undefined { return state.armies[id] }
-function dist(state: OpsState, a: string, b: string): number { return shortestRoute(state.roads, a, b).length }
-function playerTroops(state: OpsState): number {
-  return armiesOf(state, state.playerFaction).reduce((s, a) => s + a.troops, 0)
-}
-function jinAt(state: OpsState, city: string): boolean {
-  return armiesOf(state, state.playerFaction).some(a => a.pos.kind === 'city' && a.pos.city === city)
-}
-function moveToward(state: OpsState, a: OpsArmyState, target: string, task: OpsTask = 'march'): void {
-  // 已经在目标城就不重复下军令：与原实现一致，避免把「抵达后转驻守」冲成「原地行军」。
-  if (task === 'march' && a.pos.kind === 'city' && a.pos.city === target) return
-  a.order = { task, target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
-}
-/** 只给指定部队下令；ids 里不存在或已覆灭的部队自动跳过（决策可能在任意局面下被调用） */
-function orderTo(state: OpsState, ids: readonly string[], target: string, task: OpsTask = 'march'): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) moveToward(state, a, target, task)
-  }
-}
-function orderAll(state: OpsState, target: string, task: OpsTask = 'march'): void {
-  for (const a of armiesOf(state, state.playerFaction)) moveToward(state, a, target, task)
-}
-function holdAll(state: OpsState, task: OpsTask = 'hold'): void {
-  for (const a of armiesOf(state, state.playerFaction)) {
-    if (a.removed) continue
-    const here = a.pos.kind === 'city' ? a.pos.city : a.pos.to
-    moveToward(state, a, here, task)
-  }
-}
-function moraleOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) a.morale = clamp(a.morale + delta, 5, 100)
-  }
-}
-function fatigueOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) a.fatigue = clamp(a.fatigue + delta, 0, 100)
-  }
-}
-function bump(state: OpsState, key: string, delta: number): void {
-  state.vars[key] = clamp((state.vars[key] ?? 0) + delta, -99, 99)
-}
 
 // 主线四部：北府兵、晋军主力、水军、荆州军。新增的刘牢之、谢琰、胡彬三部不自动西进，
 // 否则寿阳城下的兵力对比会平白多出近两万人，史实路线会变成碾压，评级与难度梯度都要失真。
 const MAIN_JIN = ['jin-bei', 'jin-main', 'jin-shui', 'jin-west'] as const
-
-// ---------------- 语料 ----------------
-function fill(template: string, params: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, k: string) => params[k] ?? '')
-}
-/**
- * 取一条战报正文：先问 narrator，取不到再用本役语料兜底。
- * 为什么不是反过来：packs.ts 已经按 makeOpsNarrator(FEISHUI_CORPUS) 接线，narrator 里的池子
- * 是「通用 BASE + 本役专属」合并后的完整池，选中率与随机分布都在那一层统一；rules 若自己先挑，
- * 相当于绕过 narrator 的池子，同一个 key 的句子会以另一套节奏重复出现，反而更单调。
- * 兜底存在的理由：rules 会被单测直接调用（decisions/debrief 都自己 new 了 makeOpsNarrator()），
- * 那时 narrative 里没有本役语料，若不再兜一层，feishui.* 这类新 key 会静默返回空串、战报变成空行。
- */
-function sayLine(state: OpsState, narrative: OpsNarrative, kind: string, params: Record<string, string> = {}): string {
-  const salt = state.narrativeSalt++
-  const fromNarrator = narrative.line(kind, params, salt)
-  if (fromNarrator) return fromNarrator
-  const pool = FEISHUI_CORPUS[kind]
-  if (pool && pool.length > 0) {
-    const picked = pool[Math.abs(salt) % pool.length] ?? pool[0] ?? ''
-    return fill(picked, params)
-  }
-  return ''
-}
-function say(
-  state: OpsState, narrative: OpsNarrative, source: SourceId, place: string, kind: string,
-  params: Record<string, string>, confidence: 'high' | 'mid' | 'low', delay = 0, important = true,
-): void {
-  const text = sayLine(state, narrative, kind, params) || place + '方面有新的军情。'
-  addReport(state, source, place, text, confidence, delay, important)
-}
 
 // ---------------- 规则 ----------------
 const rules: OpsRules = {
   id: 'feishui-383',
 
   opening(state, campaign, narrative): void {
-    say(state, narrative, 'court', '建康', 'opening.situation', {}, 'high', 0, true)
-    say(state, narrative, 'scout', '淮河', 'intel.sighting', { place: '颍口', band: '八至十五万' }, 'mid', 1, true)
-    say(state, narrative, 'note', '广陵', 'feishui.muster', {}, 'high', 0, false)
+    saySoft(state, narrative, FEISHUI_CORPUS, 'court', '建康', 'opening.situation', {}, 'high', 0, true)
+    saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '淮河', 'intel.sighting', { place: '颍口', band: '八至十五万' }, 'mid', 1, true)
+    saySoft(state, narrative, FEISHUI_CORPUS, 'note', '广陵', 'feishui.muster', {}, 'high', 0, false)
     addReport(state, 'envoy', '寿阳', '朝廷命征讨大都督率北府兵西进；荆州桓冲另以水陆攻襄阳、沔北，牵制秦军西线。', 'high', 0, false)
     void campaign
   },
@@ -103,10 +27,10 @@ const rules: OpsRules = {
     const has = (id: string) => state.resolvedNodes.includes(id)
     const day = state.tick
     if (!has('d1') && day >= 2) return 'd1'
-    if (!has('d2') && (day >= 5 || jinAt(state, 'shouyang'))) return 'd2'
+    if (!has('d2') && (day >= 5 || atCity(state, state.playerFaction, 'shouyang'))) return 'd2'
     if (!has('d3') && (day >= 9 || state.cities.luojian.besieged)) return 'd3'
     if (!has('d4') && (day >= 13 || state.vars.luojianWin)) return 'd4'
-    if (!has('d5') && (day >= 18 || jinAt(state, 'dongjindu'))) return 'd5'
+    if (!has('d5') && (day >= 18 || atCity(state, state.playerFaction, 'dongjindu'))) return 'd5'
     // d9 卡在 d5 与 d6 之间：请退之后的涉渡时机只有一两天可决，放在追击节点之前才对得上时序。
     if (!has('d9') && has('d5') && day >= 20) return 'd9'
     if (!has('d6') && (state.vars.qinCollapse || day >= 24)) return 'd6'
@@ -129,13 +53,13 @@ const rules: OpsRules = {
         if (optionId === 'opt1') {
           state.vars.advance = 1
           orderTo(state, MAIN_JIN, 'shouyang')
-          say(state, narrative, 'court', '建康', 'feishui.morale', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '建康', 'feishui.morale', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.holdHuai = 1
           holdAll(state)
           fatigueOf(state, MAIN_JIN, -2)
           moraleOf(state, ['qin-front'], 2)
-          say(state, narrative, 'court', '淮河', 'feishui.hold', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '淮河', 'feishui.hold', {}, 'mid', 0, true)
         } else if (optionId === 'opt3') {
           state.vars.holdYangtze = 1
           orderTo(state, ['jin-bei', 'jin-main', 'jin-shui'], 'jiankang')
@@ -143,7 +67,7 @@ const rules: OpsRules = {
           state.cities.hefei.grain = Math.max(0, state.cities.hefei.grain - 2)
           state.cities.shouyang.grain = Math.max(0, state.cities.shouyang.grain - 4)
           moraleOf(state, MAIN_JIN, -3)
-          say(state, narrative, 'court', '建康', 'feishui.court', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '建康', 'feishui.court', {}, 'mid', 0, true)
         } else {
           state.vars.raidSupply = 1
           orderTo(state, ['jin-shui', 'jin-hu'], 'yingkou', 'feint')
@@ -154,7 +78,7 @@ const rules: OpsRules = {
           }
           const main = army(state, 'qin-main')
           if (main && !main.removed) main.foodDays = Math.max(0, main.foodDays - 2)
-          say(state, narrative, 'scout', '淮上', 'feishui.raid', {}, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '淮上', 'feishui.raid', {}, 'mid', 1, true)
         }
         break
       }
@@ -165,25 +89,25 @@ const rules: OpsRules = {
           state.vars.forwardBei = 1
           orderTo(state, ['jin-bei'], 'shouyang')
           moraleOf(state, ['jin-bei', 'jin-yan'], 1)
-          say(state, narrative, 'court', '军前', 'feishui.muster', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '军前', 'feishui.muster', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.navyUp = 1
           orderTo(state, ['jin-shui'], 'shouyang')
           state.cities.shouyang.grain = Math.max(0, state.cities.shouyang.grain - 1)
           moraleOf(state, ['jin-shui'], 2)
-          say(state, narrative, 'scout', '淮水', 'politics.ferry', { place: '淮水' }, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '淮水', 'politics.ferry', { place: '淮水' }, 'mid', 1, true)
         } else if (optionId === 'opt3') {
           state.vars.holdGuangling = 1
           holdAll(state)
           state.cities.guangling.garrison += 1500
           moraleOf(state, ['jin-bei'], -2)
-          say(state, narrative, 'court', '广陵', 'feishui.hold', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '广陵', 'feishui.hold', {}, 'mid', 0, true)
         } else {
           state.vars.westEast = 1
           orderTo(state, ['jin-west'], 'shouyang')
           fatigueOf(state, ['jin-west'], 4)
           state.cities.jiangling.garrison = Math.max(500, state.cities.jiangling.garrison - 2000)
-          say(state, narrative, 'court', '江陵', 'feishui.grain', {}, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '江陵', 'feishui.grain', {}, 'mid', 1, true)
         }
         break
       }
@@ -194,26 +118,26 @@ const rules: OpsRules = {
           state.vars.raidLuo = 1
           orderTo(state, ['jin-bei'], 'luojian')
           moraleOf(state, ['jin-lao'], 2)
-          say(state, narrative, 'court', '军前', 'feishui.morale', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '军前', 'feishui.morale', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.massAssault = 1
           orderTo(state, MAIN_JIN, 'luojian', 'assault')
           fatigueOf(state, MAIN_JIN, 3)
           moraleOf(state, ['qin-liang'], 2)
-          say(state, narrative, 'border', '洛涧', 'battle.start', { place: '洛涧' }, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'border', '洛涧', 'battle.start', { place: '洛涧' }, 'mid', 0, true)
         } else if (optionId === 'opt3') {
           state.vars.bypassLuo = 1
           orderTo(state, MAIN_JIN, 'shouyang')
           moraleOf(state, MAIN_JIN, -2)
           moraleOf(state, ['qin-liang'], 3)
           state.cities.shouyang.grain = Math.max(0, state.cities.shouyang.grain - 1)
-          say(state, narrative, 'court', '淮上', 'politics.feint', { place: '寿阳' }, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '淮上', 'politics.feint', { place: '寿阳' }, 'mid', 0, true)
         } else {
           state.vars.holdLine = 1
           holdAll(state)
           fatigueOf(state, ['jin-bei'], -4)
           moraleOf(state, ['qin-front'], 3)
-          say(state, narrative, 'court', '军前', 'feishui.hold', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '军前', 'feishui.hold', {}, 'mid', 0, true)
         }
         break
       }
@@ -222,29 +146,29 @@ const rules: OpsRules = {
         state.flags.d4 = optionId === 'opt1' ? 1 : optionId === 'opt2' ? 2 : optionId === 'opt3' ? 3 : 4
         if (optionId === 'opt1') {
           state.vars.trustZhu = 1
-          bump(state, 'suspicion', 1)
-          say(state, narrative, 'envoy', '寿阳', 'feishui.zhuxu', {}, 'mid', 0, true)
+          bumpKit(state, 'suspicion', 1, -99, 99)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'envoy', '寿阳', 'feishui.zhuxu', {}, 'mid', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.scoutFirst = 1
           const bei = army(state, 'jin-bei')
           if (bei && !bei.removed) moveToward(state, bei, bei.pos.kind === 'city' ? bei.pos.city : 'shouyang', 'scout')
           state.vars.scouting = 1
           moraleOf(state, ['jin-bei'], -1)
-          say(state, narrative, 'scout', '淮上', 'feishui.scout', {}, 'mid', 0, true)
-          say(state, narrative, 'scout', '八公山', 'feishui.bagong', {}, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '淮上', 'feishui.scout', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '八公山', 'feishui.bagong', {}, 'mid', 1, true)
         } else if (optionId === 'opt3') {
           state.vars.ignoreZhu = 1
           holdAll(state)
           moraleOf(state, ['qin-front'], 2)
           moraleOf(state, ['jin-bei'], -2)
-          say(state, narrative, 'court', '建康', 'feishui.court', {}, 'low', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '建康', 'feishui.court', {}, 'low', 1, true)
         } else {
           state.vars.doubleBluff = 1
           orderTo(state, ['jin-shui'], 'xiacai', 'feint')
           moraleOf(state, ['qin-liang'], -2)
           const bei = army(state, 'jin-bei')
           if (bei) bei.stealth = clamp(bei.stealth + 0.1, 0, 1)
-          say(state, narrative, 'scout', '下蔡', 'feishui.feint', { place: '下蔡' }, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '下蔡', 'feishui.feint', { place: '下蔡' }, 'mid', 1, true)
         }
         break
       }
@@ -253,14 +177,14 @@ const rules: OpsRules = {
         state.flags.d5 = optionId === 'opt1' ? 1 : optionId === 'opt2' ? 2 : optionId === 'opt3' ? 3 : 4
         if (optionId === 'opt1') {
           state.vars.askRetreat = 1
-          say(state, narrative, 'court', '淝水', 'feishui.river', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '淝水', 'feishui.river', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.forceCross = 1
           orderTo(state, MAIN_JIN, 'dongjindu')
           moraleOf(state, ['jin-bei'], -2)
           fatigueOf(state, MAIN_JIN, 4)
           moraleOf(state, ['qin-front'], 2)
-          say(state, narrative, 'border', '淝水', 'battle.start', { place: '淝水' }, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'border', '淝水', 'battle.start', { place: '淝水' }, 'mid', 0, true)
         } else if (optionId === 'opt3') {
           state.vars.standoff = 1
           orderTo(state, MAIN_JIN, 'dongjindu', 'hold')
@@ -268,14 +192,14 @@ const rules: OpsRules = {
           if (front && !front.removed) front.foodDays = Math.max(0, front.foodDays - 3)
           state.cities.shouyang.grain = Math.max(0, state.cities.shouyang.grain - 3)
           moraleOf(state, ['jin-bei'], -1)
-          say(state, narrative, 'court', '合肥', 'feishui.grain', {}, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '合肥', 'feishui.grain', {}, 'mid', 1, true)
         } else {
           state.vars.flankMove = 1
           orderTo(state, ['jin-main'], 'qinggang')
           orderTo(state, ['jin-shui'], 'dongjindu', 'feint')
           moraleOf(state, ['jin-bei'], -1)
           moraleOf(state, ['qin-front'], -1)
-          say(state, narrative, 'scout', '青冈', 'feishui.feint', { place: '青冈' }, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '青冈', 'feishui.feint', { place: '青冈' }, 'mid', 1, true)
         }
         break
       }
@@ -287,20 +211,20 @@ const rules: OpsRules = {
           orderTo(state, ['jin-bei', 'jin-main', 'jin-yan'], 'dongjindu')
           moraleOf(state, ['jin-bei', 'jin-main', 'jin-yan'], 4)
           moraleOf(state, ['qin-front'], -4)
-          say(state, narrative, 'border', '淝水', 'feishui.crossing', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'border', '淝水', 'feishui.crossing', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.crossLate = 1
           orderTo(state, ['jin-bei', 'jin-main'], 'dongjindu', 'hold')
           moraleOf(state, ['jin-bei'], 2)
           moraleOf(state, ['qin-front'], 1)
-          say(state, narrative, 'court', '淝水', 'feishui.cross_late', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '淝水', 'feishui.cross_late', {}, 'mid', 0, true)
         } else if (optionId === 'opt3') {
           state.vars.crossFlank = 1
           orderTo(state, ['jin-main'], 'qinggang')
           orderTo(state, ['jin-bei'], 'dongjindu')
           fatigueOf(state, ['jin-main'], 3)
           moraleOf(state, ['jin-bei'], 1)
-          say(state, narrative, 'scout', '淝水上游', 'feishui.feint', { place: '淝水上游' }, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '淝水上游', 'feishui.feint', { place: '淝水上游' }, 'mid', 1, true)
         } else {
           state.vars.holdBank = 1
           orderTo(state, ['jin-bei', 'jin-main'], 'dongjindu', 'hold')
@@ -308,7 +232,7 @@ const rules: OpsRules = {
           if (front && !front.removed) front.morale = clamp(front.morale + 2, 5, 100)
           moraleOf(state, ['jin-bei', 'jin-main'], -3)
           state.cities.hefei.grain = Math.max(0, state.cities.hefei.grain - 2)
-          say(state, narrative, 'court', '东津渡', 'feishui.hold', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '东津渡', 'feishui.hold', {}, 'mid', 0, true)
         }
         break
       }
@@ -318,21 +242,21 @@ const rules: OpsRules = {
         if (optionId === 'opt1') {
           state.vars.pursue = 1
           orderAll(state, 'qinggang')
-          bump(state, 'suspicion', 1)
-          say(state, narrative, 'border', '青冈', 'feishui.pursuit', {}, 'high', 0, true)
+          bumpKit(state, 'suspicion', 1, -99, 99)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'border', '青冈', 'feishui.pursuit', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.stopShort = 1
           holdAll(state)
           moraleOf(state, ['jin-bei', 'jin-main'], 1)
           state.cities.qinggang.grain += 2
-          say(state, narrative, 'court', '军前', 'feishui.aftermath', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '军前', 'feishui.aftermath', {}, 'mid', 0, true)
         } else if (optionId === 'opt3') {
           state.vars.splitPursue = 1
           orderTo(state, ['jin-bei'], 'qinggang', 'pursue')
           orderTo(state, ['jin-main'], 'shouyang')
           orderTo(state, ['jin-west'], 'hefei')
           moraleOf(state, ['qin-front'], -2)
-          say(state, narrative, 'border', '淮上', 'politics.chase', { place: '青冈' }, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'border', '淮上', 'politics.chase', { place: '青冈' }, 'high', 0, true)
         } else {
           state.vars.recoverShouyang = 1
           orderAll(state, 'shouyang')
@@ -346,7 +270,7 @@ const rules: OpsRules = {
           } else {
             shou.garrison += 1000
           }
-          say(state, narrative, 'court', '寿阳', 'feishui.aftermath', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '寿阳', 'feishui.aftermath', {}, 'high', 0, true)
         }
         break
       }
@@ -357,25 +281,25 @@ const rules: OpsRules = {
           state.vars.rejectWest = 1
           orderTo(state, ['jin-west'], 'jiangling', 'hold')
           moraleOf(state, ['jin-west'], 1)
-          say(state, narrative, 'court', '建康', 'feishui.court', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '建康', 'feishui.court', {}, 'mid', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.westReinforce = 1
           const main = army(state, 'jin-main')
           const west = army(state, 'jin-west')
           if (main && !main.removed) { main.troops = Math.max(1000, main.troops - 3000) }
           if (west && !west.removed) { west.troops += 3000; west.morale = clamp(west.morale + 2, 5, 100) }
-          say(state, narrative, 'court', '江陵', 'feishui.grain', {}, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '江陵', 'feishui.grain', {}, 'mid', 1, true)
         } else if (optionId === 'opt3') {
           state.vars.westIndependent = 1
           orderTo(state, ['jin-west'], 'xiangyang', 'assault')
           moraleOf(state, ['jin-west'], -1)
-          say(state, narrative, 'court', '襄阳', 'politics.ring', { place: '襄阳' }, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '襄阳', 'politics.ring', { place: '襄阳' }, 'mid', 0, true)
         } else {
           state.vars.allWest = 1
           orderTo(state, MAIN_JIN, 'jiangling')
           moraleOf(state, ['qin-front'], 3)
           state.cities.hefei.garrison = Math.max(300, state.cities.hefei.garrison - 1000)
-          say(state, narrative, 'court', '江陵', 'feishui.court', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '江陵', 'feishui.court', {}, 'mid', 0, true)
         }
         break
       }
@@ -384,27 +308,27 @@ const rules: OpsRules = {
         state.flags.d8 = optionId === 'opt1' ? 1 : optionId === 'opt2' ? 2 : optionId === 'opt3' ? 3 : 4
         if (optionId === 'opt1') {
           state.vars.northExpedition = 1
-          bump(state, 'suspicion', 3)
+          bumpKit(state, 'suspicion', 3, -99, 99)
           moraleOf(state, ['jin-bei', 'jin-main'], 2)
           orderTo(state, ['jin-bei'], 'pengcheng')
-          say(state, narrative, 'court', '建康', 'feishui.aftermath', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '建康', 'feishui.aftermath', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.garrisonHuai = 1
           orderTo(state, MAIN_JIN, 'hefei', 'hold')
-          bump(state, 'suspicion', -1)
+          bumpKit(state, 'suspicion', -1, -99, 99)
           state.cities.hefei.garrison += 2000
-          say(state, narrative, 'court', '合肥', 'feishui.hold', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '合肥', 'feishui.hold', {}, 'mid', 0, true)
         } else if (optionId === 'opt3') {
           state.vars.manageJing = 1
           orderTo(state, ['jin-west'], 'jiangling')
           state.cities.jiangling.grain += 3
-          bump(state, 'suspicion', -1)
-          say(state, narrative, 'court', '江陵', 'feishui.grain', {}, 'mid', 1, true)
+          bumpKit(state, 'suspicion', -1, -99, 99)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '江陵', 'feishui.grain', {}, 'mid', 1, true)
         } else {
           state.vars.peaceTalk = 1
-          bump(state, 'suspicion', -2)
+          bumpKit(state, 'suspicion', -2, -99, 99)
           moraleOf(state, ['jin-bei', 'jin-main'], -2)
-          say(state, narrative, 'envoy', '建康', 'politics.ring', { place: '建康' }, 'low', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'envoy', '建康', 'politics.ring', { place: '建康' }, 'low', 1, true)
         }
         break
       }
@@ -416,19 +340,19 @@ const rules: OpsRules = {
           state.cities.xiashi.garrison = Math.max(300, state.cities.xiashi.garrison - 800)
           state.cities.xiashi.grain = Math.max(0, state.cities.xiashi.grain - 2)
           moraleOf(state, ['jin-hu'], -2)
-          say(state, narrative, 'court', '硖石', 'feishui.abandon', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '硖石', 'feishui.abandon', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.saveXiashi = 1
           orderTo(state, ['jin-hu'], 'xiashi')
           state.cities.xiashi.grain += 6
           moraleOf(state, ['jin-hu', 'jin-shui'], 3)
-          say(state, narrative, 'court', '硖石', 'politics.ferry', { place: '硖石' }, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '硖石', 'politics.ferry', { place: '硖石' }, 'mid', 1, true)
         } else if (optionId === 'opt3') {
           state.vars.feintXiacai = 1
           orderTo(state, ['jin-hu'], 'xiacai', 'feint')
           state.cities.xiacai.garrison = Math.max(300, state.cities.xiacai.garrison - 300)
           moraleOf(state, ['qin-liang'], -3)
-          say(state, narrative, 'scout', '下蔡', 'feishui.feint', { place: '下蔡' }, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '下蔡', 'feishui.feint', { place: '下蔡' }, 'mid', 1, true)
         } else {
           state.vars.loseXiashi = 1
           const xia = state.cities.xiashi
@@ -441,7 +365,7 @@ const rules: OpsRules = {
           }
           orderTo(state, ['jin-hu'], 'qinggang', 'retreat')
           moraleOf(state, MAIN_JIN, -3)
-          say(state, narrative, 'court', '硖石', 'feishui.morale', {}, 'mid', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '硖石', 'feishui.morale', {}, 'mid', 0, true)
         }
         break
       }
@@ -450,27 +374,27 @@ const rules: OpsRules = {
         state.flags.d11 = optionId === 'opt1' ? 1 : optionId === 'opt2' ? 2 : optionId === 'opt3' ? 3 : 4
         if (optionId === 'opt1') {
           state.vars.yieldCredit = 1
-          bump(state, 'suspicion', -2)
+          bumpKit(state, 'suspicion', -2, -99, 99)
           moraleOf(state, MAIN_JIN, 1)
-          say(state, narrative, 'court', '建康', 'feishui.aftermath', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '建康', 'feishui.aftermath', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.northExpedition = 1
-          bump(state, 'suspicion', 3)
+          bumpKit(state, 'suspicion', 3, -99, 99)
           moraleOf(state, ['jin-bei', 'jin-main'], 2)
           orderTo(state, ['jin-bei'], 'pengcheng')
-          say(state, narrative, 'court', '淮北', 'feishui.aftermath', {}, 'high', 0, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '淮北', 'feishui.aftermath', {}, 'high', 0, true)
         } else if (optionId === 'opt3') {
           state.vars.yieldCommand = 1
-          bump(state, 'suspicion', -3)
+          bumpKit(state, 'suspicion', -3, -99, 99)
           moraleOf(state, MAIN_JIN, -2)
           state.cities.jingkou.garrison += 2000
-          say(state, narrative, 'court', '京口', 'feishui.court', {}, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '京口', 'feishui.court', {}, 'mid', 1, true)
         } else {
           state.vars.alignHuan = 1
-          bump(state, 'suspicion', 2)
+          bumpKit(state, 'suspicion', 2, -99, 99)
           moraleOf(state, ['jin-west'], 4)
           fatigueOf(state, ['jin-west'], -2)
-          say(state, narrative, 'court', '江陵', 'feishui.court', {}, 'mid', 1, true)
+          saySoft(state, narrative, FEISHUI_CORPUS, 'court', '江陵', 'feishui.court', {}, 'mid', 1, true)
         }
         break
       }
@@ -507,7 +431,7 @@ const rules: OpsRules = {
         liang.morale = clamp(liang.morale - 15, 5, 100)
         const l = army(state, 'jin-bei')
         if (l) l.morale = clamp(l.morale + 8, 5, 100)
-        say(state, narrative, 'border', '洛涧', 'feishui.luojian', {}, 'high', 0, true)
+        saySoft(state, narrative, FEISHUI_CORPUS, 'border', '洛涧', 'feishui.luojian', {}, 'high', 0, true)
         addReport(state, 'court', '洛涧', '五千精锐直前渡水，梁成部不能拒，淮上木栅尽撤。', 'high', 0, true)
       }
     }
@@ -533,11 +457,11 @@ const rules: OpsRules = {
           a.morale = clamp(a.morale - 12, 5, 100)
         }
         state.vars.suspicion = (state.vars.suspicion ?? 0) + 1
-        say(state, narrative, 'deserter', '淝水', 'feishui.cascade', {}, 'high', 0, true)
+        saySoft(state, narrative, FEISHUI_CORPUS, 'deserter', '淝水', 'feishui.cascade', {}, 'high', 0, true)
         addReport(state, 'border', '淝水', '晋军涉渡，秦军大溃，苻融马倒，殁于阵中。', 'high', 1, true)
       } else {
         state.vars.qinSteady = 1
-        say(state, narrative, 'deserter', '淝水', 'battle.draw', { place: '淝水' }, 'mid', 1, true)
+        saySoft(state, narrative, FEISHUI_CORPUS, 'deserter', '淝水', 'battle.draw', { place: '淝水' }, 'mid', 1, true)
         addReport(state, 'border', '淝水', '秦军后撤有序，阵脚未乱，晋军涉渡受阻。', 'mid', 1, true)
       }
     }
@@ -551,7 +475,7 @@ const rules: OpsRules = {
       }
       // 每 6 天补一条沿途瓦解的战报：让「后撤级联」在战报流里看得见，而不只是一个内部标记。
       if (state.tick % 6 === 0) {
-        say(state, narrative, 'deserter', '青冈', 'feishui.cascade', {}, 'mid', 1, false)
+        saySoft(state, narrative, FEISHUI_CORPUS, 'deserter', '青冈', 'feishui.cascade', {}, 'mid', 1, false)
       }
     }
     void campaign
@@ -569,13 +493,13 @@ const rules: OpsRules = {
     // 1. 洛涧先胜 → 全军士气转折
     if (state.vars.luojianWin === 1 && state.vars.luojianMorale !== 1) {
       state.vars.luojianMorale = 1
-      bump(state, 'suspicion', 1)
+      bumpKit(state, 'suspicion', 1, -99, 99)
       for (const a of armiesOf(state, state.playerFaction)) a.morale = clamp(a.morale + 3, 5, 100)
       for (const id of ['qin-front', 'qin-liang', 'qin-zhang']) {
         const q = army(state, id)
         if (q && !q.removed) q.morale = clamp(q.morale - 3, 5, 100)
       }
-      say(state, narrative, 'border', '洛涧', 'feishui.luojian', {}, 'high', 0, true)
+      saySoft(state, narrative, FEISHUI_CORPUS, 'border', '洛涧', 'feishui.luojian', {}, 'high', 0, true)
     }
     // 2. 朱序内应：信任了才有一手准情报；情报到手，北府兵的判断更正、胆子更大
     if (state.vars.trustZhu === 1 && state.vars.zhuBurned !== 1 && state.tick >= 15) {
@@ -583,7 +507,7 @@ const rules: OpsRules = {
       state.vars.intelBoost = 1
       const bei = army(state, 'jin-bei')
       if (bei && !bei.removed) bei.morale = clamp(bei.morale + 2, 5, 100)
-      say(state, narrative, 'envoy', '寿阳', 'feishui.zhuxu', {}, 'mid', 0, true)
+      saySoft(state, narrative, FEISHUI_CORPUS, 'envoy', '寿阳', 'feishui.zhuxu', {}, 'mid', 0, true)
     }
     // 3. 秦军后援分批到达：凉州、幽冀、蜀汉诸军不是一天到齐的，
     //    每 6 天补 6000 人；上限两次，避免把秦军补成铁板一块、玩家无从下手。
@@ -597,16 +521,16 @@ const rules: OpsRules = {
         qinMain.troops -= move
         qinFront.troops += move
       }
-      say(state, narrative, 'scout', '颍口', 'feishui.reinforce', {}, 'mid', 1, false)
+      saySoft(state, narrative, FEISHUI_CORPUS, 'scout', '颍口', 'feishui.reinforce', {}, 'mid', 1, false)
       // 十一月淮上早寒：援军冒寒而来，这一段用天气语料，不进任何判定
-      if (state.tick >= 18) say(state, narrative, 'note', '淮上', 'feishui.winter', {}, 'low', 1, false)
+      if (state.tick >= 18) saySoft(state, narrative, FEISHUI_CORPUS, 'note', '淮上', 'feishui.winter', {}, 'low', 1, false)
     }
     // 4. 庙堂猜忌：与战果挂钩，只看数值不看叙事，所以「赢了战争、输了政治」是可复现的
     const suspicion = state.vars.suspicion ?? 0
     if (suspicion >= 4 && state.vars.courtWarned !== 1) {
       state.vars.courtWarned = 1
       for (const a of armiesOf(state, state.playerFaction)) a.morale = clamp(a.morale - 1, 5, 100)
-      say(state, narrative, 'court', '建康', 'feishui.court', {}, 'mid', 1, true)
+      saySoft(state, narrative, FEISHUI_CORPUS, 'court', '建康', 'feishui.court', {}, 'mid', 1, true)
     }
     void campaign
   },
@@ -677,13 +601,6 @@ const rules: OpsRules = {
     }
   },
 }
-
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
-}
-function end(state: OpsState, id: string): void { state.over = true; state.endingId = id }
 
 export default rules
 export { rules as feishuiRules }

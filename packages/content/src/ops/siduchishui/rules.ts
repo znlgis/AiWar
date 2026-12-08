@@ -3,6 +3,10 @@ import type {
   OpsTask, Confidence, SourceId, ScorePart,
 } from '@aiwar/sim'
 import { armiesOf, addReport, shortestRoute, damageArmy, clamp } from '@aiwar/sim'
+import {
+  armyById as army, dedupeLines as dedupe, distCity as distance, endState as end, fillTemplate,
+  moveToward, nameOf, playerTroops as playerTotal, setOrder,
+} from '../kit.js'
 import { SIDU_CORPUS } from './corpus.js'
 
 // 追击集团只列「会跟着我们跑」的七路。叙永那一路川军是守备部队，
@@ -20,14 +24,10 @@ const ENEMY_MAIN = ['kmt-central-1', 'kmt-central-2', 'kmt-guizhou', 'kmt-chuan-
  */
 type Params = Record<string, string>
 
-function fill(tpl: string, params: Params): string {
-  return tpl.replace(/\{(\w+)\}/g, (_, k: string) => params[k] ?? '')
-}
-
 function line(state: OpsState, narrative: OpsNarrative, kind: string, params: Params = {}): string {
   const pool = SIDU_CORPUS[kind]
   const salt = state.narrativeSalt++
-  if (pool && pool.length > 0) return fill(pool[Math.abs(salt) % pool.length] ?? pool[0]!, params)
+  if (pool && pool.length > 0) return fillTemplate(pool[Math.abs(salt) % pool.length] ?? pool[0]!, params)
   return narrative.line(kind, params, salt)
 }
 
@@ -48,14 +48,9 @@ function roll(state: OpsState, salt: string): number {
   return (Math.abs(h) % 1000) / 1000
 }
 
-function army(state: OpsState, id: string): OpsArmyState | undefined { return state.armies[id] }
-function cityName(state: OpsState, id?: string): string { return id ? state.cities[id]?.name ?? id : '野外' }
-function playerTotal(state: OpsState): number {
-  return armiesOf(state, state.playerFaction).reduce((s, a) => s + a.troops, 0)
-}
-function distance(state: OpsState, a: string, b: string): number {
-  return shortestRoute(state.roads, a, b).length
-}
+// army/playerTotal/distance 的实现都在 ../kit.js：本役的 removed 只由引擎产生，且置 removed 时
+// 同步把 troops 清零，所以带 skipped-removed 的统一版本与原实现等值。
+function cityName(state: OpsState, id?: string): string { return nameOf(state, id, '野外') }
 function nearestPlayerCity(state: OpsState, from: string): string | null {
   let best: string | null = null
   let bestD = Infinity
@@ -76,15 +71,7 @@ function mainCity(state: OpsState): string | null {
   return best && best.pos.kind === 'city' ? best.pos.city : null
 }
 
-function setOrder(state: OpsState, a: OpsArmyState, task: OpsTask, target?: string): void {
-  a.order = { task, target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
-}
-
-function moveToward(state: OpsState, army: OpsArmyState, target: string): void {
-  if (army.pos.kind === 'city' && army.pos.city === target) return
-  setOrder(state, army, 'march', target)
-}
+// setOrder / moveToward 走 ../kit.js：本役这两行与 kit 逐字同义（在目标城就不动、行军令置 arrived=false）。
 
 /** 决策链的唯一实现：triggerNode 与 onTick 的「即将开议」提示共用，避免两处条件写歪 */
 function nextNode(state: OpsState): string | null {
@@ -851,17 +838,6 @@ function computeRing(state: OpsState): number {
   // 七路各 14 分，全部到位封顶 98：合围度 100 必须是「再被压一步」而不是「恰好凑齐」，
   // 否则玩家会觉得只要敌人都在图上就该判负
   return Math.min(98, count * 14)
-}
-
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
-}
-
-function end(state: OpsState, endingId: string): void {
-  state.over = true
-  state.endingId = endingId
 }
 
 export default rules

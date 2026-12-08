@@ -1,7 +1,11 @@
 import type {
-  OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, OpsTask, ScorePart, SourceId,
+  OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesOf, addReport, shortestRoute, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import { armiesOf, addReport, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import {
+  armyById as army, bump as kitBump, dedupeLines as dedupe, endState as end, endingOf, fatigueOf,
+  gradeOf, holdAll, moraleOf, moveToward, orderToMarch as orderTo, saySoft,
+} from '../kit.js'
 import { MENGLIANGGU_CORPUS } from './corpus.js'
 
 // ---------------- 通用小工具 ----------------
@@ -10,8 +14,6 @@ const KMT = 'kmt'
 const TARGET = 'kmt-74'
 const PEAK = 'menglianggu'
 
-function army(state: OpsState, id: string): OpsArmyState | undefined { return state.armies[id] }
-function dist(state: OpsState, a: string, b: string): number { return shortestRoute(state.roads, a, b).length }
 function playerTroops(state: OpsState): number {
   return armiesOf(state, state.playerFaction).reduce((s, a) => s + a.troops, 0)
 }
@@ -20,44 +22,8 @@ function targetAlive(state: OpsState): boolean {
   const t = targetArmy(state)
   return !!t && !t.removed
 }
-function atCity(state: OpsState, id: string, city: string): boolean {
-  const a = army(state, id)
-  return !!a && !a.removed && a.pos.kind === 'city' && a.pos.city === city
-}
-function moveToward(state: OpsState, a: OpsArmyState, target: string, task: OpsTask = 'march'): void {
-  // 已经在目标城就不重复下军令：避免把「抵达后驻守」冲成「原地行军」
-  if (task === 'march' && a.pos.kind === 'city' && a.pos.city === target) return
-  a.order = { task, target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
-}
-function orderTo(state: OpsState, ids: readonly string[], target: string, task: OpsTask = 'march'): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) moveToward(state, a, target, task)
-  }
-}
-function holdAll(state: OpsState): void {
-  for (const a of armiesOf(state, state.playerFaction)) {
-    if (a.removed) continue
-    const here = a.pos.kind === 'city' ? a.pos.city : a.pos.to
-    moveToward(state, a, here, 'hold')
-  }
-}
-function moraleOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) a.morale = clamp(a.morale + delta, 5, 100)
-  }
-}
-function fatigueOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) a.fatigue = clamp(a.fatigue + delta, 0, 100)
-  }
-}
-function bump(state: OpsState, key: string, delta: number): void {
-  state.vars[key] = clamp((state.vars[key] ?? 0) + delta, -999, 999)
-}
+/** 本役 bump 的夹取范围是 ±999（kit 默认 ±99）；范围必须显式传，否则 reliefClock 会被夹窄。 */
+function bump(state: OpsState, key: string, delta: number): void { kitBump(state, key, delta, -999, 999) }
 function own(state: OpsState, city: string, faction: string): boolean {
   return state.cities[city]?.owner === faction
 }
@@ -75,33 +41,17 @@ function playerEnters(state: OpsState, city: string): void {
 }
 
 // ---------------- 语料 ----------------
-function fill(template: string, params: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, k: string) => params[k] ?? '')
-}
 /**
  * 取一条战报正文：先问 narrator（packs.ts 已把本役语料与 BASE 合并成一个池），
  * 取不到再用本役语料兜底。兜底的理由与淝水一致：单测会自己 makeOpsNarrator() 直接调规则，
  * 那时池子里没有 menglianggu.* 这类 key，不兜一层就会静默返回空串。
  */
-function sayLine(state: OpsState, narrative: OpsNarrative, kind: string, params: Record<string, string> = {}): string {
-  const salt = state.narrativeSalt++
-  const fromNarrator = narrative.line(kind, params, salt)
-  if (fromNarrator) return fromNarrator
-  const pool = MENGLIANGGU_CORPUS[kind]
-  if (pool && pool.length > 0) {
-    const picked = pool[Math.abs(salt) % pool.length] ?? pool[0] ?? ''
-    return fill(picked, params)
-  }
-  return ''
-}
 function say(
   state: OpsState, narrative: OpsNarrative, source: SourceId, place: string, kind: string,
   params: Record<string, string>, confidence: 'high' | 'mid' | 'low', delay = 0, important = true,
 ): void {
-  const text = sayLine(state, narrative, kind, params) || place + '方面有新的军情。'
-  addReport(state, source, place, text, confidence, delay, important)
+  saySoft(state, narrative, MENGLIANGGU_CORPUS, source, place, kind, params, confidence, delay, important)
 }
-function end(state: OpsState, id: string): void { state.over = true; state.endingId = id }
 
 // 方案第 3.5 节：合围、援军、缺水、垛庄四个变量是本役的四根轴。
 // 这里再加两个只用于结算与叙事的变量：mainPush（主攻是否压上）、reliefArrived（援军是否解围）。
@@ -653,7 +603,7 @@ const rules: OpsRules = {
     ]
     const raw = parts.reduce((s, p) => s + p.value, 0)
     const total = Math.min(100, Math.round(raw * campaign.difficulty[state.difficulty].scoreFactor))
-    const grade: OpsScore['grade'] = total >= 75 ? 'S' : total >= 66 ? 'A' : total >= 54 ? 'B' : total >= 40 ? 'C' : 'D'
+    const grade: OpsScore['grade'] = gradeOf(total)
     const endings: Record<string, { title: string; text: string }> = {
       annihilated: { title: '孟良崮全歼', text: '整编第 74 师被围歼于孟良崮，山东战场的局面为之一变。围歼与阻援两头都撑住了。' },
       partial: { title: '重创未全歼', text: '74 师被重创，主力未能全部解决；外围援军压上，我军转入转移。' },
@@ -661,7 +611,7 @@ const rules: OpsRules = {
       breakout: { title: '74 师突围', text: '包围圈没有闭严，74 师一部顺着退路走了出去。' },
       stalemate: { title: '相持', text: '两军在孟良崮一线相持不下，战役在漫长的对峙中结束。' },
     }
-    const ending = endings[state.endingId ?? 'stalemate'] ?? endings.stalemate
+    const ending = endingOf(endings, state.endingId, 'stalemate')
     const deviation = dead
       ? (reliefClock(state) > 70 ? '围歼达成，但援军已逼近到崮下，代价比史实更大。' : '围歼达成，时间窗与史实相近。')
       : state.vars.reliefArrived === 1
@@ -693,12 +643,6 @@ const rules: OpsRules = {
       stageText: stage,
     }
   },
-}
-
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
 }
 
 export default rules

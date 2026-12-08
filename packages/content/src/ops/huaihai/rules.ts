@@ -2,19 +2,24 @@ import type {
   OpsCampaign, OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, OpsBattle, ScorePart, OpsCityState, SourceId,
 } from '@aiwar/sim'
 import { armiesOf, addReport, shortestRoute, clamp, damageArmy } from '@aiwar/sim'
+import {
+  armyById as army, dedupeLines as dedupe, distCity as dist, endState as end, gradeOf, moveToward as kitMoveToward,
+  nameOf, once, playerTroops as kitPlayerTroops,
+} from '../kit.js'
 import { HUAIHAI_CORPUS } from './corpus.js'
 
-function army(state: OpsState, id: string): OpsArmyState | undefined { return state.armies[id] }
-function cityName(state: OpsState, id?: string): string { return id ? state.cities[id]?.name ?? id : '战场' }
-function dist(state: OpsState, a: string, b: string): number { return shortestRoute(state.roads, a, b).length }
-function playerTroops(state: OpsState): number {
-  return armiesOf(state, state.playerFaction).reduce((s, a) => s + a.troops, 0)
-}
+// 通用机件（army/dist/moveToward/playerTroops/once/dedupe/end/城名）统一从 ../kit.js 取。
+function cityName(state: OpsState, id?: string): string { return nameOf(state, id, '战场') }
+/**
+ * 行军令。本役原实现不判 removed（引擎不会给已覆灭部队下令），
+ * kit 的 moveToward 会跳过已覆灭部队，两者在活部队上等价；这里保留包装是为了
+ * 把「本役曾经不判 removed」这件事写在调用点上，而不是散在几十处调用里。
+ */
 function moveToward(state: OpsState, a: OpsArmyState, target: string): void {
-  if (a.pos.kind === 'city' && a.pos.city === target) return
-  a.order = { task: 'march', target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
+  if (a.removed) return
+  kitMoveToward(state, a, target, 'march')
 }
+function playerTroops(state: OpsState): number { return kitPlayerTroops(state) }
 function orderPlayer(state: OpsState, target: string, ids?: string[]): void {
   const list = ids ? ids.map(id => army(state, id)).filter((a): a is OpsArmyState => !!a && !a.removed) : armiesOf(state, state.playerFaction)
   for (const a of list) moveToward(state, a, target)
@@ -67,13 +72,7 @@ function hai(
   addReport(state, source, place, text, confidence, delay, important)
   return true
 }
-/** 同一件事只补一句：避免每回合都往战报里塞重复的战役语料。 */
-function once(state: OpsState, tag: string): boolean {
-  const key = 'said:' + tag
-  if (state.vars[key]) return false
-  state.vars[key] = 1
-  return true
-}
+// once 由 ../kit.js 提供（同一 tag 只命中一次）
 function armyAt(state: OpsState, city: string, faction?: string): OpsArmyState[] {
   return armiesOf(state, faction ?? state.playerFaction).filter(a => a.pos.kind === 'city' && a.pos.city === city)
 }
@@ -859,7 +858,7 @@ const rules: OpsRules = {
     ]
     const raw = parts.reduce((s, p) => s + p.value, 0)
     const total = Math.min(100, Math.round(raw * campaign.difficulty[state.difficulty].scoreFactor))
-    const grade: OpsScore['grade'] = total >= 80 ? 'S' : total >= 66 ? 'A' : total >= 54 ? 'B' : total >= 40 ? 'C' : 'D'
+    const grade: OpsScore['grade'] = gradeOf(total, 80)
     const endings: Record<string, { title: string; text: string }> = {
       full: { title: '全胜', text: '三个重兵集团依次被解决，徐州枢纽易手。淮海战役达成全部目标。' },
       partial: { title: '大胜', text: '两个集团被歼，敌军退守淮河以南。战役获得决定性胜利，但南线仍有遗憾。' },
@@ -927,12 +926,7 @@ function defect110(state: OpsState): void {
   addReport(state, 'note', '双堆集', '第110师脱离原建制，防区由我军接防；第12兵团的部署与突围方向随之暴露。', 'high', 0, true)
 }
 
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
-}
-function end(state: OpsState, id: string): void { state.over = true; state.endingId = id }
+// dedupe / end 由 ../kit.js 提供
 
 export default rules
 export { rules as huaihaiRules }

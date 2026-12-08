@@ -1,10 +1,12 @@
-import type {
-  OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, OpsTask, ScorePart, SourceId,
-} from '@aiwar/sim'
+import type { OpsNarrative, OpsRules, OpsScore, OpsState, ScorePart } from '@aiwar/sim'
 import { armiesOf, addReport, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import {
+  dedupeLines as dedupe, endState as end, fatigueOf, living as army, moraleOf, moveToward,
+  orderAll, orderToMarch as orderTo, playerTroops, saySoft,
+} from '../kit.js'
 import { SUIYANG_CORPUS } from './corpus.js'
 
-// ---------------- 通用小工具 ----------------
+// ---------------- 本役常量 ----------------
 const TANG = 'tang'
 const YAN = 'yan'
 /** 江淮四州：睢阳守城的全部意义在于这四州仍在唐手 */
@@ -21,10 +23,6 @@ const YAN_HOME: Record<string, string> = {
   'yan-xuzhou': 'xuzhou',
 }
 
-function army(state: OpsState, id: string): OpsArmyState | undefined {
-  const a = state.armies[id]
-  return a && !a.removed ? a : undefined
-}
 function troopsAt(state: OpsState, city: string, faction: string): number {
   return armiesOf(state, faction)
     .filter(a => a.pos.kind === 'city' && a.pos.city === city)
@@ -33,74 +31,8 @@ function troopsAt(state: OpsState, city: string, faction: string): number {
 function yanAt(state: OpsState, city: string): number {
   return troopsAt(state, city, YAN)
 }
-function playerTroops(state: OpsState): number {
-  return armiesOf(state, state.playerFaction).reduce((s, a) => s + a.troops, 0)
-}
 function huaiHeld(state: OpsState): boolean {
   return HUAI_CITIES.every(id => state.cities[id]?.owner === TANG)
-}
-function cityOf(state: OpsState, id: string) {
-  return state.cities[id]
-}
-function moveToward(state: OpsState, a: OpsArmyState, target: string, task: OpsTask = 'march'): void {
-  // 已经在目标城就不重复下令，避免把「抵达后驻守」冲成「原地行军」
-  if (task === 'march' && a.pos.kind === 'city' && a.pos.city === target) return
-  a.order = { task, target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
-}
-function orderTo(state: OpsState, ids: readonly string[], target: string, task: OpsTask = 'march'): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a) moveToward(state, a, target, task)
-  }
-}
-function orderAll(state: OpsState, target: string, task: OpsTask = 'march'): void {
-  for (const a of armiesOf(state, state.playerFaction)) moveToward(state, a, target, task)
-}
-function holdAll(state: OpsState): void {
-  for (const a of armiesOf(state, state.playerFaction)) {
-    const here = a.pos.kind === 'city' ? a.pos.city : a.pos.to
-    moveToward(state, a, here, 'hold')
-  }
-}
-function moraleOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a) a.morale = clamp(a.morale + delta, 5, 100)
-  }
-}
-function fatigueOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a) a.fatigue = clamp(a.fatigue + delta, 0, 100)
-  }
-}
-// ---------------- 语料 ----------------
-function fill(template: string, params: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, k: string) => params[k] ?? '')
-}
-/**
- * 取一条战报正文：先问 narrator（packs.ts 接线时是「通用 BASE + 本役专属」合并后的池），
- * 取不到再用本役语料兜底。兜底的理由与淝水一致：单测会用 makeOpsNarrator() 直接驱动 rules，
- * 那时 narrative 里没有本役语料，suiyang.* 这类 key 会静默返回空串，战报变成空行。
- */
-function sayLine(state: OpsState, narrative: OpsNarrative, kind: string, params: Record<string, string> = {}): string {
-  const salt = state.narrativeSalt++
-  const fromNarrator = narrative.line(kind, params, salt)
-  if (fromNarrator) return fromNarrator
-  const pool = SUIYANG_CORPUS[kind]
-  if (pool && pool.length > 0) {
-    const picked = pool[Math.abs(salt) % pool.length] ?? pool[0] ?? ''
-    return fill(picked, params)
-  }
-  return ''
-}
-function say(
-  state: OpsState, narrative: OpsNarrative, source: SourceId, place: string, kind: string,
-  params: Record<string, string>, confidence: 'high' | 'mid' | 'low', delay = 0, important = true,
-): void {
-  const text = sayLine(state, narrative, kind, params) || place + '方面有新的军情。'
-  addReport(state, source, place, text, confidence, delay, important)
 }
 
 // ---------------- 城陷与结局 ----------------
@@ -134,7 +66,7 @@ function fallCity(state: OpsState, narrative: OpsNarrative, reason: string): voi
     a.fatigue = clamp(a.fatigue + 6, 0, 100)
   }
   const cityName = '睢阳'
-  say(state, narrative, 'border', cityName, 'suiyang.fall', {}, 'high', 0, true)
+  saySoft(state, narrative, SUIYANG_CORPUS, 'border', cityName, 'suiyang.fall', {}, 'high', 0, true)
   addReport(
     state, 'court', '江淮',
     huaiHeld(state)
@@ -142,7 +74,7 @@ function fallCity(state: OpsState, narrative: OpsNarrative, reason: string): voi
       : '睢阳既失，江淮诸镇亦有失守者，南道为之震动。',
     'high', 1, true,
   )
-  if (huaiHeld(state)) say(state, narrative, 'note', '江淮', 'suiyang.jianghuai', {}, 'mid', 1, false)
+  if (huaiHeld(state)) saySoft(state, narrative, SUIYANG_CORPUS, 'note', '江淮', 'suiyang.jianghuai', {}, 'mid', 1, false)
 }
 
 /** 燕军久攻不下则退兵休整：不这样，第二波会与第一波叠在同一城里 */
@@ -171,7 +103,7 @@ const rules: OpsRules = {
     state.vars.starving = 0
     state.vars.fallTick = -1
     state.vars.fallReason = 0
-    say(state, narrative, 'court', '睢阳', 'opening.situation', {}, 'high', 0, true)
+    saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'opening.situation', {}, 'high', 0, true)
     addReport(state, 'envoy', '临淮', '朝廷以睢阳为江淮门户，命守将固守；临淮诸镇各守境土，援兵须候朝命。', 'high', 0, false)
     addReport(state, 'counsel', '睢阳', '城中兵不满万，粮储约可支月余；燕军自汴州南下，前锋已过陈留。', 'mid', 1, false)
     void campaign
@@ -203,18 +135,18 @@ const rules: OpsRules = {
           orderAll(state, 'suiyang', 'hold')
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], 2)
           addReport(state, 'court', '睢阳', '守将集诸校于庭：睢阳在则江淮在，此城不可议弃。', 'high', 0, true)
-          say(state, narrative, 'note', '睢阳', 'suiyang.hold', {}, 'high', 0, false)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'note', '睢阳', 'suiyang.hold', {}, 'high', 0, false)
         } else if (optionId === 'opt2') {
           state.vars.pullBack = 1
           orderAll(state, 'linhuai')
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan', 'tang-linhuai'], -3)
-          say(state, narrative, 'court', '睢阳', 'suiyang.jianghuai', {}, 'mid', 1, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.jianghuai', {}, 'mid', 1, true)
           fallCity(state, narrative, 'abandon')
         } else {
           state.vars.abandon = 1
           orderAll(state, 'yangzhou')
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], -6)
-          say(state, narrative, 'court', '睢阳', 'suiyang.jianghuai', {}, 'low', 1, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.jianghuai', {}, 'low', 1, true)
           fallCity(state, narrative, 'abandon')
         }
         break
@@ -227,7 +159,7 @@ const rules: OpsRules = {
           state.vars.defense = 1
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], 2)
           fatigueOf(state, ['tang-shou', 'tang-xu'], 2)
-          say(state, narrative, 'note', '睢阳', 'suiyang.hold', {}, 'high', 0, false)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'note', '睢阳', 'suiyang.hold', {}, 'high', 0, false)
         } else if (optionId === 'opt2') {
           state.vars.holdTight = 1
           fatigueOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], -3)
@@ -249,7 +181,7 @@ const rules: OpsRules = {
             const rear = army(state, 'yan-yin')
             if (rear) rear.fatigue = clamp(rear.fatigue + 3, 0, 100)
           }
-          say(state, narrative, 'border', '睢阳', 'battle.start', { place: '睢阳' }, 'mid', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'border', '睢阳', 'battle.start', { place: '睢阳' }, 'mid', 0, true)
         }
         break
       }
@@ -260,7 +192,7 @@ const rules: OpsRules = {
           state.vars.askRelief = 1
           state.vars.reliefAsked = (state.vars.reliefAsked ?? 0) + 1
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], -1)
-          say(state, narrative, 'envoy', '睢阳', 'suiyang.grain', {}, 'high', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'envoy', '睢阳', 'suiyang.grain', {}, 'high', 0, true)
           addReport(state, 'court', '临淮', '睢阳遣使告急，请临淮分兵来援。', 'mid', 1, false)
         } else if (optionId === 'opt2') {
           state.vars.forageEnemy = 1
@@ -272,11 +204,11 @@ const rules: OpsRules = {
             damageArmy(foe, 0.02, state)
             foe.morale = clamp(foe.morale - 1, 5, 100)
           }
-          say(state, narrative, 'note', '睢阳', 'suiyang.nightraid', {}, 'mid', 1, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'note', '睢阳', 'suiyang.nightraid', {}, 'mid', 1, true)
         } else {
           state.vars.breakout1 = 1
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], -3)
-          say(state, narrative, 'court', '睢阳', 'suiyang.jianghuai', {}, 'low', 1, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.jianghuai', {}, 'low', 1, true)
           fallCity(state, narrative, 'abandon')
         }
         break
@@ -290,7 +222,7 @@ const rules: OpsRules = {
           state.vars.nanLeaveTick = state.tick
           orderTo(state, ['tang-nan'], 'linhuai')
           moraleOf(state, ['tang-nan', 'tang-shou'], 3)
-          say(state, narrative, 'envoy', '睢阳', 'suiyang.relief', {}, 'high', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'envoy', '睢阳', 'suiyang.relief', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.noEnvoy = 1
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], -2)
@@ -304,7 +236,7 @@ const rules: OpsRules = {
             if (a) damageArmy(a, 0.01, state)
           }
           moraleOf(state, ['tang-shou', 'tang-xu'], -1)
-          say(state, narrative, 'envoy', '睢阳', 'suiyang.relief', {}, 'mid', 1, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'envoy', '睢阳', 'suiyang.relief', {}, 'mid', 1, true)
         }
         break
       }
@@ -315,7 +247,7 @@ const rules: OpsRules = {
           state.vars.urgeAgain = 1
           state.vars.reliefAsked = (state.vars.reliefAsked ?? 0) + 1
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], -1)
-          say(state, narrative, 'envoy', '临淮', 'suiyang.relief', {}, 'mid', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'envoy', '临淮', 'suiyang.relief', {}, 'mid', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.giveUpRelief = 1
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], -3)
@@ -339,7 +271,7 @@ const rules: OpsRules = {
           for (const a of armiesOf(state, YAN)) {
             if (a.pos.kind === 'city' && a.pos.city === 'suiyang') a.morale = clamp(a.morale - 1, 5, 100)
           }
-          say(state, narrative, 'court', '睢阳', 'suiyang.refuse', {}, 'high', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.refuse', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.parley = 1
           state.vars.grain = (state.vars.grain ?? 30) + 3
@@ -349,10 +281,10 @@ const rules: OpsRules = {
               a.order = { task: 'hold', target: 'suiyang', sinceTick: state.tick, arrived: true, waitTicks: 0 }
             }
           }
-          say(state, narrative, 'envoy', '睢阳', 'suiyang.parley', {}, 'mid', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'envoy', '睢阳', 'suiyang.parley', {}, 'mid', 0, true)
         } else {
           state.vars.yield = 1
-          say(state, narrative, 'court', '睢阳', 'suiyang.jianghuai', {}, 'low', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.jianghuai', {}, 'low', 0, true)
           fallCity(state, narrative, 'abandon')
           state.over = true
           state.endingId = 'lost'
@@ -366,10 +298,10 @@ const rules: OpsRules = {
           state.vars.lastStand = 1
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan'], 5)
           fatigueOf(state, ['tang-shou', 'tang-xu'], -2)
-          const city = cityOf(state, 'suiyang')
+          const city = state.cities.suiyang
           if (city && city.owner === TANG) city.garrison += 200
           state.vars.grain = (state.vars.grain ?? 30) - 1
-          say(state, narrative, 'note', '睢阳', 'suiyang.starving', {}, 'high', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'note', '睢阳', 'suiyang.starving', {}, 'high', 0, true)
         } else if (optionId === 'opt2') {
           state.vars.breakout2 = 1
           for (const a of armiesOf(state, TANG)) {
@@ -379,11 +311,11 @@ const rules: OpsRules = {
             a.route = []
             a.morale = clamp(a.morale - 4, 5, 100)
           }
-          say(state, narrative, 'court', '睢阳', 'suiyang.fall', {}, 'high', 1, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.fall', {}, 'high', 1, true)
           fallCity(state, narrative, 'abandon')
         } else {
           state.vars.yield = 1
-          say(state, narrative, 'court', '睢阳', 'suiyang.jianghuai', {}, 'low', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.jianghuai', {}, 'low', 0, true)
           fallCity(state, narrative, 'abandon')
           state.over = true
           state.endingId = 'lost'
@@ -395,10 +327,10 @@ const rules: OpsRules = {
         state.flags.d8 = optionId === 'opt1' ? 1 : 2
         if (optionId === 'opt1') {
           state.vars.keepHuai = 1
-          const lh = cityOf(state, 'linhuai')
+          const lh = state.cities.linhuai
           if (lh) lh.garrison += 1500
           moraleOf(state, ['tang-shou', 'tang-xu', 'tang-nan', 'tang-linhuai'], 3)
-          say(state, narrative, 'court', '江淮', 'suiyang.court', {}, 'high', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '江淮', 'suiyang.court', {}, 'high', 0, true)
           addReport(state, 'court', '江淮', '江淮诸镇各上表言睢阳之功，转输如故，南道赖以不坠。', 'high', 1, true)
         } else if (optionId === 'opt3') {
           state.vars.selfBlame = 1
@@ -407,7 +339,7 @@ const rules: OpsRules = {
           addReport(state, 'court', '江淮', '守将上表自劾，不请功赏；朝议未下，江淮诸镇亦未得增戍。', 'mid', 0, false)
         } else {
           state.vars.retreatSouth = 1
-          const lh = cityOf(state, 'linhuai')
+          const lh = state.cities.linhuai
           if (lh && lh.owner === TANG) {
             lh.owner = YAN
             lh.garrison = Math.max(300, Math.round(lh.garrison * 0.3))
@@ -415,7 +347,7 @@ const rules: OpsRules = {
           }
           orderTo(state, ['tang-linhuai'], 'yangzhou')
           moraleOf(state, ['tang-linhuai'], -4)
-          say(state, narrative, 'court', '临淮', 'suiyang.jianghuai', {}, 'low', 1, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '临淮', 'suiyang.jianghuai', {}, 'low', 1, true)
         }
         break
       }
@@ -440,22 +372,22 @@ const rules: OpsRules = {
       if (wave === 0 && day >= 2) {
         state.vars.wave = 1
         orderTo(state, ['yan-qiao'], 'suiyang')
-        say(state, narrative, 'scout', '谯郡', 'intel.sighting', { place: '谯郡', band: '一万至三万' }, 'mid', 1, true)
+        saySoft(state, narrative, SUIYANG_CORPUS, 'scout', '谯郡', 'intel.sighting', { place: '谯郡', band: '一万至三万' }, 'mid', 1, true)
       }
       if (wave === 1 && (done >= 1 || day >= 14 + early) && day >= 8 + early) {
         state.vars.wave = 2
         orderTo(state, ['yan-siege'], 'suiyang')
-        say(state, narrative, 'scout', '陈留', 'intel.sighting', { place: '陈留', band: '一万至三万' }, 'mid', 1, true)
+        saySoft(state, narrative, SUIYANG_CORPUS, 'scout', '陈留', 'intel.sighting', { place: '陈留', band: '一万至三万' }, 'mid', 1, true)
       }
       if (wave === 2 && (done >= 2 || day >= 24 + early) && day >= 16 + early) {
         state.vars.wave = 3
         orderTo(state, ['yan-xu'], 'suiyang')
-        say(state, narrative, 'scout', '亳州', 'intel.sighting', { place: '亳州', band: '一万至三万' }, 'mid', 1, true)
+        saySoft(state, narrative, SUIYANG_CORPUS, 'scout', '亳州', 'intel.sighting', { place: '亳州', band: '一万至三万' }, 'mid', 1, true)
       }
       if (wave === 3 && (done >= 3 || day >= 36 + early) && day >= 28 + early) {
         state.vars.wave = 4
         orderTo(state, ['yan-yin'], 'suiyang')
-        say(state, narrative, 'border', '陈留', 'suiyang.mass', {}, 'high', 0, true)
+        saySoft(state, narrative, SUIYANG_CORPUS, 'border', '陈留', 'suiyang.mass', {}, 'high', 0, true)
       }
     }
     // 东道：徐州兵不攻睢阳，而是插向临淮——江淮一线的真正风险在这里
@@ -466,7 +398,7 @@ const rules: OpsRules = {
     } else if (east === 1 && day >= 11) {
       state.vars.east = 2
       orderTo(state, ['yan-xuzhou'], 'linhuai')
-      say(state, narrative, 'scout', '彭城', 'politics.ring', { place: '临淮' }, 'mid', 1, true)
+      saySoft(state, narrative, SUIYANG_CORPUS, 'scout', '彭城', 'politics.ring', { place: '临淮' }, 'mid', 1, true)
     }
     // 南霁云在临淮请师不获，数日后仍折返城中（史实：他突围求援，终未得师而还）
     if (state.vars.nanAway === 1 && day >= (state.vars.nanLeaveTick ?? 0) + 4) {
@@ -481,7 +413,7 @@ const rules: OpsRules = {
     if (state.vars.reliefOut === 1) {
       state.vars.reliefOut = 2
       orderTo(state, ['tang-linhuai'], 'suiyang')
-      say(state, narrative, 'envoy', '临淮', 'suiyang.relief', {}, 'high', 0, true)
+      saySoft(state, narrative, SUIYANG_CORPUS, 'envoy', '临淮', 'suiyang.relief', {}, 'high', 0, true)
     }
     void campaign
   },
@@ -494,7 +426,7 @@ const rules: OpsRules = {
       if (winner === 'attacker') {
         // 城下失利：守军被压缩到内城，城守震动
         state.vars.cityShaken = (state.vars.cityShaken ?? 0) + 1
-        say(state, narrative, 'court', '睢阳', 'suiyang.starving', {}, 'high', 1, true)
+        saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.starving', {}, 'high', 1, true)
       }
     } else if (battle.city) {
       // 临淮等外围战：燕军攻不动就退回本镇，江淮一线因此得以维持
@@ -509,7 +441,7 @@ const rules: OpsRules = {
       fallCity(state, narrative, 'assault')
     } else if ((HUAI_CITIES as readonly string[]).includes(city.id)) {
       state.vars.jianghuai = 0
-      say(state, narrative, 'court', city.name, 'suiyang.jianghuai', {}, 'high', 0, true)
+      saySoft(state, narrative, SUIYANG_CORPUS, 'court', city.name, 'suiyang.jianghuai', {}, 'high', 0, true)
     }
     void campaign
   },
@@ -531,12 +463,12 @@ const rules: OpsRules = {
       state.vars.grain = (state.vars.grain ?? 30) - drain
       const grain = state.vars.grain
       if (grain < 8 && grain > 0 && state.tick % 4 === 0) {
-        say(state, narrative, 'court', '睢阳', 'suiyang.grain', {}, 'mid', 1, false)
+        saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.grain', {}, 'mid', 1, false)
       }
       if (grain <= 0) {
         if (state.vars.starving === 0) {
           state.vars.starving = 1
-          say(state, narrative, 'court', '睢阳', 'supply.empty', { army: '睢阳守军' }, 'high', 0, true)
+          saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'supply.empty', { army: '睢阳守军' }, 'high', 0, true)
         }
         for (const a of armiesOf(state, TANG)) {
           if (a.id === 'tang-linhuai') continue
@@ -544,7 +476,7 @@ const rules: OpsRules = {
           a.morale = clamp(a.morale - 0.8, 5, 100)
           a.foodDays = Math.max(0, a.foodDays - 1)
         }
-        if (state.tick % 3 === 0) say(state, narrative, 'court', '睢阳', 'suiyang.starving', {}, 'high', 1, false)
+        if (state.tick % 3 === 0) saySoft(state, narrative, SUIYANG_CORPUS, 'court', '睢阳', 'suiyang.starving', {}, 'high', 1, false)
       }
       // 夜袭扰敌：每八日得粮若干，并折敌军一筹
       if (state.vars.nightRaid === 1 && state.tick % 8 === 0) {
@@ -555,7 +487,7 @@ const rules: OpsRules = {
           damageArmy(foe, 0.012, state)
           foe.morale = clamp(foe.morale - 1, 5, 100)
         }
-        say(state, narrative, 'note', '睢阳', 'suiyang.nightraid', {}, 'mid', 0, false)
+        saySoft(state, narrative, SUIYANG_CORPUS, 'note', '睢阳', 'suiyang.nightraid', {}, 'mid', 0, false)
       }
       // 城陷：断粮三日以上，或燕军悉众压城（十万以上同至）
       if ((state.vars.grain ?? 30) <= -2 || enemies >= 60000) {
@@ -571,7 +503,7 @@ const rules: OpsRules = {
     if (state.vars.reliefOut === 2 && lh && lh.pos.kind === 'city' && lh.pos.city === 'suiyang') {
       if (state.vars.reliefArrived !== 1) {
         state.vars.reliefArrived = 1
-        say(state, narrative, 'border', '睢阳', 'suiyang.relief', {}, 'high', 0, true)
+        saySoft(state, narrative, SUIYANG_CORPUS, 'border', '睢阳', 'suiyang.relief', {}, 'high', 0, true)
         addReport(state, 'envoy', '睢阳', '临淮援军至，燕军解围一面，城中士气复振。', 'high', 0, false)
       }
     }
@@ -702,13 +634,6 @@ const rules: OpsRules = {
     return { pressureText: pressure + ' · 存粮 ' + grain, objectiveText: objective, stageText: stage }
   },
 }
-
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
-}
-function end(state: OpsState, id: string): void { state.over = true; state.endingId = id }
 
 export default rules
 export { rules as suiyangRules }

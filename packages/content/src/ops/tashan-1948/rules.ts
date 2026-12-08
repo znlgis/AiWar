@@ -1,51 +1,14 @@
 import type {
-  OpsArmyState, OpsBattle, OpsNarrative, OpsRules, OpsScore, OpsState, OpsTask, ScorePart, SourceId,
+  OpsBattle, OpsNarrative, OpsRules, OpsScore, OpsState, ScorePart, SourceId,
 } from '@aiwar/sim'
 import { addReport, armiesOf, clamp, damageArmy, recordCity, totalTroops } from '@aiwar/sim'
+import {
+  armyById as army, dedupeLines as dedupe, endState as end, endingOf, fatigueOf, gradeOf, holdAll,
+  moraleOf, moveToward, once, orderToMarch as orderTo, playerTroops, sayOnlyIfAny,
+} from '../kit.js'
 import { TASHAN_CORPUS } from './corpus.js'
 
-// ---------------- 通用小工具 ----------------
-function army(state: OpsState, id: string): OpsArmyState | undefined { return state.armies[id] }
-function playerTroops(state: OpsState): number {
-  return armiesOf(state, state.playerFaction).reduce((s, a) => s + (a.removed ? 0 : a.troops), 0)
-}
-function moveToward(state: OpsState, a: OpsArmyState, target: string, task: OpsTask = 'march'): void {
-  if (a.removed) return
-  if (task === 'march' && a.pos.kind === 'city' && a.pos.city === target) return
-  a.order = { task, target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
-}
-function orderTo(state: OpsState, ids: readonly string[], target: string, task: OpsTask = 'march'): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) moveToward(state, a, target, task)
-  }
-}
-function holdAll(state: OpsState, task: OpsTask = 'hold'): void {
-  for (const a of armiesOf(state, state.playerFaction)) {
-    if (a.removed) continue
-    const here = a.pos.kind === 'city' ? a.pos.city : a.pos.to
-    if (here) moveToward(state, a, here, task)
-  }
-}
-function moraleOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) a.morale = clamp(a.morale + delta, 5, 100)
-  }
-}
-function fatigueOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = army(state, id)
-    if (a && !a.removed) a.fatigue = clamp(a.fatigue + delta, 0, 100)
-  }
-}
-function once(state: OpsState, tag: string): boolean {
-  const key = 'said:' + tag
-  if (state.vars[key]) return false
-  state.vars[key] = 1
-  return true
-}
+// 通用小工具（army / orderTo / holdAll / playerTroops / moraleOf / fatigueOf / once…）全部走 '../kit.js'。
 
 // 三个支撑点：任一失守，东进兵团就能直扑锦州。
 const DEFENSE = ['tashan', 'baitaishan', 'tieluqiao'] as const
@@ -60,28 +23,16 @@ const HOME: Record<string, string> = {
 const FRONT = ['pla-4col', 'pla-11col', 'pla-indep'] as const
 
 // ---------------- 语料 ----------------
-function fillLine(t: string, p: Record<string, string>): string {
-  return t.replace(/\{(\w+)\}/g, (_m: string, k: string) => p[k] ?? '')
-}
 /**
  * 取一条战报：先问 narrator，取不到再落回本役语料。
  * 单测里 rules 会被直接调用（此时 narrator 是空的通用池），若没有这一层兜底，
  * tashan.* 这类本役专属 key 会静默返回空串，战报变成空行。
  */
-function pickLine(state: OpsState, narrative: OpsNarrative, kind: string, params: Record<string, string>): string {
-  const salt = state.narrativeSalt++
-  const fromNarrator = narrative.line(kind, params, salt)
-  if (fromNarrator) return fromNarrator
-  const pool = TASHAN_CORPUS[kind]
-  if (pool && pool.length > 0) return fillLine(pool[Math.abs(salt) % pool.length] ?? pool[0] ?? '', params)
-  return ''
-}
 function report(
   state: OpsState, narrative: OpsNarrative, source: SourceId, place: string, kind: string,
   params: Record<string, string> = {}, confidence: 'high' | 'mid' | 'low' = 'mid', delay = 0, important = true,
 ): void {
-  const text = pickLine(state, narrative, kind, params)
-  if (text) addReport(state, source, place, text, confidence, delay, important)
+  sayOnlyIfAny(state, narrative, TASHAN_CORPUS, source, place, kind, params, confidence, delay, important)
 }
 
 // ---------------- 规则 ----------------
@@ -543,7 +494,7 @@ const rules: OpsRules = {
     if (endId === 'fall') total = Math.min(total, 20)
     else if (endId === 'breakthrough') total = Math.min(total, 46)
     else if (endId === 'stalemate') total = Math.min(total, 48)
-    const grade: OpsScore['grade'] = total >= 75 ? 'S' : total >= 66 ? 'A' : total >= 54 ? 'B' : total >= 40 ? 'C' : 'D'
+    const grade: OpsScore['grade'] = gradeOf(total)
     const endings: Record<string, { title: string; text: string }> = {
       held: { title: '塔山未越', text: '锦州攻克，东进兵团始终未能越过塔山一线。阻击任务完成，与史实主线相符。' },
       heroic: { title: '以少守多', text: '塔山一线岿然不动，队伍保存较好，锦州如期攻克。这是一场干净的阻击。' },
@@ -552,7 +503,7 @@ const rules: OpsRules = {
       fall: { title: '全线动摇', text: '主力在连续猛攻中失去建制，塔山一线不复成阵，阻援任务失败。' },
       stalemate: { title: '长期对峙', text: '双方在狭窄正面上反复拉锯，直到战役上限仍未分出结果。' },
     }
-    const ending = endings[state.endingId ?? 'stalemate'] ?? endings.stalemate!
+    const ending = endingOf(endings, state.endingId, 'stalemate')
     const deviation = state.vars.lineBreached
       ? '防线被撕开，与史实「塔山未越」的结局相反。'
       : state.vars.jinzhouFall
@@ -587,16 +538,6 @@ const rules: OpsRules = {
       stageText: stage,
     }
   },
-}
-
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
-}
-function end(state: OpsState, id: string): void {
-  state.over = true
-  state.endingId = id
 }
 
 export default rules

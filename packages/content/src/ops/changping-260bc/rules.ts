@@ -1,9 +1,10 @@
 import type {
   OpsCampaign, OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesAt, armiesOf, addReport, clamp, damageArmy, say } from '@aiwar/sim'
+import { armiesAt, armiesOf, addReport, clamp, damageArmy } from '@aiwar/sim'
 import { makeOpsNarrator } from '../narrator.js'
 import { CHANGPING_CORPUS } from './corpus.js'
+import { armyById as army, dedupeLines as dedupe, endState as end, endingOf, gradeOf, hasNode, holdAt, saySoft } from '../kit.js'
 
 // packs.ts 给所有 ops 战役发的是同一条通用 narrator；本役语料有七八十条，若全走通用池
 // 等于白写。这里在 rules 内部再包一层，本文件与决策回执一律带长平口吻。
@@ -20,7 +21,6 @@ const PROBE_DAYS = [14, 22, 30, 38]
 // 本役上限：九十日之内必须能收束
 const HARD_LIMIT = 62
 
-function army(state: OpsState, id: string): OpsArmyState | undefined { return state.armies[id] }
 function alive(a: OpsArmyState | undefined): a is OpsArmyState { return !!a && !a.removed && a.troops > 0 }
 function zhaoAt(state: OpsState, city: string): boolean { return armiesAt(state, city, 'zhao').length > 0 }
 function qinAt(state: OpsState, city: string): boolean { return armiesAt(state, city, 'qin').length > 0 }
@@ -33,16 +33,12 @@ function moveToward(state: OpsState, a: OpsArmyState, target: string): void {
   a.order = { task: 'march', target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
   a.route = []
 }
-function holdAt(state: OpsState, a: OpsArmyState): void {
-  a.order = { task: 'hold', sinceTick: state.tick, arrived: true, waitTicks: 0 }
-  a.route = []
-}
-/** 战报统一走带语料的 narrator；没注册的 key 会落回 fallbackText，不会出现空行 */
+/** 战报统一走带语料的 narrator；没注册的 key 落回「某方面有新的军情」兜底，不会出现空行 */
 function report(
   state: OpsState, source: SourceId, place: string, key: string,
   params: Record<string, string> = {}, important = true, delay = 0,
 ): void {
-  say(state, voiced, source, place, key, params, important ? 'high' : 'mid', delay, important)
+  saySoft(state, voiced, CHANGPING_CORPUS, source, place, key, params, important ? 'high' : 'mid', delay, important)
 }
 /** 军报式短句：不参与语料抽取，写死也要能读 */
 function line(
@@ -286,18 +282,17 @@ function scriptTick(state: OpsState): void {
 
 // ---------- 节点排程 ----------
 function nextNode(state: OpsState): string | null {
-  const has = (id: string): boolean => state.resolvedNodes.includes(id)
   const day = state.tick
   const pressure = state.vars.courtPressure ?? 0
-  if (!has('d1') && day >= DAYS.d1!) return 'd1'
-  if (!has('d2') && has('d1') && day >= DAYS.d2!) return 'd2'
-  if (!has('d3') && has('d2') && (day >= DAYS.d3! || pressure >= 12)) return 'd3'
-  if (!has('d4') && has('d3') && day >= DAYS.d4!) return 'd4'
-  if (!has('d5') && has('d4') && (day >= DAYS.d5! || (state.vars.grainLine ?? 1) === 0)) return 'd5'
-  if (!has('d6') && has('d5') && (day >= DAYS.d6! || (state.vars.encircled ?? 0) === 1)) return 'd6'
+  if (!hasNode(state, 'd1') && day >= DAYS.d1!) return 'd1'
+  if (!hasNode(state, 'd2') && hasNode(state, 'd1') && day >= DAYS.d2!) return 'd2'
+  if (!hasNode(state, 'd3') && hasNode(state, 'd2') && (day >= DAYS.d3! || pressure >= 12)) return 'd3'
+  if (!hasNode(state, 'd4') && hasNode(state, 'd3') && day >= DAYS.d4!) return 'd4'
+  if (!hasNode(state, 'd5') && hasNode(state, 'd4') && (day >= DAYS.d5! || (state.vars.grainLine ?? 1) === 0)) return 'd5'
+  if (!hasNode(state, 'd6') && hasNode(state, 'd5') && (day >= DAYS.d6! || (state.vars.encircled ?? 0) === 1)) return 'd6'
   const main = army(state, 'zhao-main')
-  if (!has('d7') && has('d6') && (day >= DAYS.d7! || (alive(main) && main.foodDays <= 2) || (state.vars.encircled ?? 0) === 1 && day >= 28)) return 'd7'
-  if (!has('d8') && has('d7') && day >= DAYS.d8!) return 'd8'
+  if (!hasNode(state, 'd7') && hasNode(state, 'd6') && (day >= DAYS.d7! || (alive(main) && main.foodDays <= 2) || (state.vars.encircled ?? 0) === 1 && day >= 28)) return 'd7'
+  if (!hasNode(state, 'd8') && hasNode(state, 'd7') && day >= DAYS.d8!) return 'd8'
   return null
 }
 
@@ -723,7 +718,7 @@ const rules: OpsRules = {
     const raw = parts.reduce((s, p) => s + Math.min(p.value, p.max), 0)
     const factor = campaign.difficulty[state.difficulty]?.scoreFactor ?? 1
     const total = Math.min(100, Math.round(raw * factor))
-    const grade: OpsScore['grade'] = total >= 75 ? 'S' : total >= 66 ? 'A' : total >= 54 ? 'B' : total >= 40 ? 'C' : 'D'
+    const grade: OpsScore['grade'] = gradeOf(total)
     const endings: Record<string, { title: string; text: string }> = {
       annihilated: { title: '长平之败', text: '粮尽援绝，赵军解甲，部众离散，不复成军。赵之壮丁殆尽，邯郸震动。' },
       breakout: { title: '突围保全', text: '弃上党而全军东归。地虽失而兵尚存，赵得以守邯郸。' },
@@ -732,7 +727,7 @@ const rules: OpsRules = {
       rout: { title: '溃退', text: '壁垒既失，部众溃散。赵军退保邯郸，上党之地尽归秦。' },
       stalemate: { title: '相持', text: '两军壁垒相望，战不能决。战役在僵持中收束。' },
     }
-    const ending = endings[endingId] ?? endings.stalemate!
+    const ending = endingOf(endings, endingId, 'stalemate')
     return {
       grade, total, parts, endingId,
       endingTitle: ending.title, endingText: ending.text,
@@ -784,16 +779,6 @@ function deviationOf(state: OpsState, endingId: string): string {
   if (endingId === 'rout') return '半与史实同：主力未全解甲，然壁垒尽失，上党入秦。'
   void state
   return '两军相持至期，战不能决。'
-}
-
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const l of lines) if (out[out.length - 1] !== l) out.push(l)
-  return out
-}
-function end(state: OpsState, id: string): void {
-  state.over = true
-  state.endingId = id
 }
 
 export default rules

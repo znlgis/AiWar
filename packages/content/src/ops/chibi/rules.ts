@@ -1,7 +1,10 @@
 import type {
   OpsCampaign, OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesOf, addReport, shortestRoute, clamp, damageArmy, say } from '@aiwar/sim'
+import { armiesOf, addReport, clamp, damageArmy } from '@aiwar/sim'
+import {
+  armyById as army, atCity as at, dedupeLines as dedupe, distCity as dist, endState as end, endingOf, gradeOf, holdAt, moveToward, saySoft,
+} from '../kit.js'
 import { makeOpsNarrator } from '../narrator.js'
 import { CHIBI_CORPUS } from './corpus.js'
 
@@ -17,32 +20,20 @@ const WIND_WINDOWS = [18, 22, 27, 33]
 // 曹军水师的连环：赤壁初战后连舟，既是曹军的稳，也是火攻的引线。
 const CHAIN_DAY = 11
 
-function army(state: OpsState, id: string): OpsArmyState | undefined { return state.armies[id] }
-function dist(state: OpsState, a: string, b: string): number { return shortestRoute(state.roads, a, b).length }
-function moveToward(state: OpsState, a: OpsArmyState, target: string): void {
-  if (a.pos.kind === 'city' && a.pos.city === target) return
-  a.order = { task: 'march', target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
-}
-function holdAt(state: OpsState, a: OpsArmyState): void {
-  a.order = { task: 'hold', target: undefined, sinceTick: state.tick, arrived: true, waitTicks: 0 }
-  a.route = []
-}
+// 通用机件（army/dist/moveToward/holdAt/at/dedupe/end/评级/结局查表）统一从 ../kit.js 取；
+// 本文件只留本役独有的判定（alliedArmies/alliedTroops/report 与本役机制）。
 function alliedArmies(state: OpsState): OpsArmyState[] {
   return armiesOf(state, 'sun').concat(armiesOf(state, 'shu'))
 }
 function alliedTroops(state: OpsState): number {
   return alliedArmies(state).reduce((s, a) => s + a.troops, 0)
 }
-function at(state: OpsState, faction: string, city: string): boolean {
-  return armiesOf(state, faction).some(a => a.pos.kind === 'city' && a.pos.city === city)
-}
-/** 战报统一走带语料的 narrator；没注册的 key 会自动落回 fallbackText，不会出现空行 */
+/** 战报统一走带语料的 narrator；没注册的 key 自动落回「某方面有新的军情」兜底，不会出现空行 */
 function report(
   state: OpsState, source: SourceId, place: string, key: string,
   params: Record<string, string> = {}, important = true, delay = 0,
 ): void {
-  say(state, voiced, source, place, key, params, important ? 'high' : 'mid', delay, important)
+  saySoft(state, voiced, CHIBI_CORPUS, source, place, key, params, important ? 'high' : 'mid', delay, important)
 }
 
 // ---------- 战役特色机制 ----------
@@ -690,7 +681,7 @@ const rules: OpsRules = {
     ]
     const raw = parts.reduce((s, p) => s + p.value, 0)
     const total = Math.min(100, Math.round(raw * campaign.difficulty[state.difficulty].scoreFactor))
-    const grade: OpsScore['grade'] = total >= 75 ? 'S' : total >= 66 ? 'A' : total >= 54 ? 'B' : total >= 40 ? 'C' : 'D'
+    const grade: OpsScore['grade'] = gradeOf(total)
     const endings: Record<string, { title: string; text: string }> = {
       great: { title: '赤壁大捷', text: '曹军主力与水师覆灭，曹操北归。长江以南格局就此奠定。' },
       victory: { title: '乌林火攻', text: '火攻得手，曹军溃退。孙刘联军以少胜多，守住江东。' },
@@ -698,7 +689,7 @@ const rules: OpsRules = {
       rout: { title: '联军溃败', text: '联军水师受挫，曹军突破长江。江南震动。' },
       stalemate: { title: '对峙', text: '双方隔江相持，赤壁火攻未成，战役在僵持中结束。' },
     }
-    const ending = endings[state.endingId ?? 'stalemate'] ?? endings.stalemate
+    const ending = endingOf(endings, state.endingId, 'stalemate')
     return {
       grade, total, parts, endingId: state.endingId ?? 'stalemate',
       endingTitle: ending.title, endingText: ending.text,
@@ -726,13 +717,6 @@ const rules: OpsRules = {
     }
   },
 }
-
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
-}
-function end(state: OpsState, id: string): void { state.over = true; state.endingId = id }
 
 export default rules
 export { rules as chibiRules }

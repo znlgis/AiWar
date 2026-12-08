@@ -1,46 +1,16 @@
 import type {
-  OpsArmyState, OpsNarrative, OpsRules, OpsScore, OpsState, OpsTask, ScorePart, SourceId,
+  OpsArmyState, OpsNarrative, OpsRules, OpsScore, OpsState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesOf, addReport, clamp, damageArmy, recordCity, shortestRoute } from '@aiwar/sim'
+import { armiesOf, addReport, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import {
+  armyById as army, bump, dedupeLines as dedupe, endState as end, fatigueOf, holdAll, moraleOf,
+  moveToward, numVar as v, orderToMarch as orderTo, saySoft, troopsOf,
+} from '../kit.js'
 import { NINGYUAN_CORPUS } from './corpus.js'
 
 // ---------------- 通用小工具 ----------------
-function army(state: OpsState, id: string): OpsArmyState | undefined { return state.armies[id] }
-function v(state: OpsState, key: string, fallback = 0): number {
-  const x = state.vars[key]
-  return typeof x === 'number' ? x : fallback
-}
-function dist(state: OpsState, a: string, b: string): number { return shortestRoute(state.roads, a, b).length }
-function at(state: OpsState, faction: string, city: string): boolean {
-  return armiesOf(state, faction).some(a => a.pos.kind === 'city' && a.pos.city === city)
-}
-function troopsOf(state: OpsState, faction: string): number {
-  return armiesOf(state, faction).reduce((s, a) => s + a.troops, 0)
-}
-function moveToward(state: OpsState, a: OpsArmyState, target: string, task: OpsTask = 'march'): void {
-  if (task === 'march' && a.pos.kind === 'city' && a.pos.city === target) return
-  a.order = { task, target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
-}
-function orderTo(state: OpsState, ids: readonly string[], target: string, task: OpsTask = 'march'): void {
-  for (const id of ids) { const a = army(state, id); if (a && !a.removed) moveToward(state, a, target, task) }
-}
-function holdAll(state: OpsState, task: OpsTask = 'hold'): void {
-  for (const a of armiesOf(state, state.playerFaction)) {
-    if (a.removed) continue
-    const here = a.pos.kind === 'city' ? a.pos.city : a.pos.to
-    moveToward(state, a, here, task)
-  }
-}
-function moraleOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) { const a = army(state, id); if (a && !a.removed) a.morale = clamp(a.morale + delta, 5, 100) }
-}
-function fatigueOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) { const a = army(state, id); if (a && !a.removed) a.fatigue = clamp(a.fatigue + delta, 0, 100) }
-}
-function bump(state: OpsState, key: string, delta: number): void {
-  state.vars[key] = clamp((state.vars[key] ?? 0) + delta, -999, 999)
-}
+// army/v/troopsOf/moveToward/orderTo/holdAll/moraleOf/fatigueOf/bump 全部来自 ../kit.js；
+// 本文件只留本役独有的判定与语料入口。
 
 // 本役的部队分组：宁远守军与炮队是「城头」那一组，后金五部是攻城那一组。
 const NINGYUAN_GARRISON = ['ming-ningyuan', 'ming-cannon'] as const
@@ -49,27 +19,15 @@ const HOUJIN_ALL = ['hj-khan', 'hj-white', 'hj-yellow', 'hj-cav', 'hj-siege'] as
 const HOUJIN_TOTAL = 80000
 
 // ---------------- 语料 ----------------
-function fill(template: string, params: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, k: string) => params[k] ?? '')
-}
-/** 与 feishui 同构：先问 narrator，取不到再用本役语料兜底（单测里 narrator 不带本役语料）。 */
-function sayLine(state: OpsState, narrative: OpsNarrative, kind: string, params: Record<string, string> = {}): string {
-  const salt = state.narrativeSalt++
-  const fromNarrator = narrative.line(kind, params, salt)
-  if (fromNarrator) return fromNarrator
-  const pool = NINGYUAN_CORPUS[kind]
-  if (pool && pool.length > 0) {
-    const picked = pool[Math.abs(salt) % pool.length] ?? pool[0] ?? ''
-    return fill(picked, params)
-  }
-  return ''
-}
+/**
+ * 战报投递：语料兜底走 ../kit.js 的 saySoft（salt 自增顺序与原先逐字一致），
+ * 与 feishui 同构——单测里 narrator 不带本役语料，所以必须把 NINGYUAN_CORPUS 传进去。
+ */
 function say(
   state: OpsState, narrative: OpsNarrative, source: SourceId, place: string, kind: string,
   params: Record<string, string> = {}, confidence: 'high' | 'mid' | 'low' = 'mid', delay = 0, important = true,
 ): void {
-  const text = sayLine(state, narrative, kind, params) || (place + '方面有新的军情。')
-  addReport(state, source, place, text, confidence, delay, important)
+  saySoft(state, narrative, NINGYUAN_CORPUS, source, place, kind, params, confidence, delay, important)
 }
 
 /** 确定性散列：同一 seed/tick 必得同一个数，保证回放与回归测试可复现 */
@@ -398,7 +356,7 @@ const rules: OpsRules = {
         if (hitRatio > 0.004) {
           for (const a of attackers) damageArmy(a, hitRatio, state)
           for (const a of attackers) a.morale = clamp(a.morale - 1.2, 5, 100)
-          bump(state, 'cannonShots', 1)
+          bump(state, 'cannonShots', 1, -999, 999)
           if (state.tick % 4 === 0) say(state, narrative, 'border', '宁远', 'ningyuan.cannon', {}, 'high', 0, true)
         }
       }
@@ -647,12 +605,6 @@ function pendingEnding(state: OpsState): string | null {
   return null
 }
 
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
-}
-function end(state: OpsState, id: string): void { state.over = true; state.endingId = id }
 
 export default rules
 export { rules as ningyuanRules }

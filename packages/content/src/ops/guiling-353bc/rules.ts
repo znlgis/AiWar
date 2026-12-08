@@ -1,7 +1,11 @@
 import type {
   OpsArmyState, OpsBattle, OpsCityState, OpsNarrative, OpsRules, OpsScore, OpsState, OpsTask, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { addReport, armiesOf, clamp, damageArmy, makeRng, shortestRoute } from '@aiwar/sim'
+import { armiesOf, clamp, damageArmy, makeRng, shortestRoute } from '@aiwar/sim'
+import {
+  armyById as army, bump, dedupeLines as dedupe, endState as end, fatigueOf, hasNode as has, living,
+  moraleOf, orderTo, saySoft, setOrder,
+} from '../kit.js'
 import { GUILING_CORPUS } from './corpus.js'
 
 // ---------------- 常量 ----------------
@@ -29,20 +33,8 @@ const MAX_TICKS = 90
 const MAIN_CORRIDOR = ['linzi', 'gaotang', 'pinglu', 'juan', 'puyang', 'guiling', 'daliang']
 
 // ---------------- 小工具 ----------------
-function army(state: OpsState, id: string): OpsArmyState | undefined {
-  return state.armies[id]
-}
-/** 只返回还活着的部队：规则会在任意局面下被调用，已覆灭的部队一律跳过 */
-function living(state: OpsState, id: string): OpsArmyState | undefined {
-  const a = state.armies[id]
-  return a && !a.removed ? a : undefined
-}
-function has(state: OpsState, id: string): boolean {
-  return state.resolvedNodes.includes(id)
-}
-function bump(state: OpsState, key: string, delta: number): void {
-  state.vars[key] = clamp((state.vars[key] ?? 0) + delta, -99, 99)
-}
+// 通用机件（army/living/has/bump/setOrder/orderTo/moraleOf/fatigueOf/语料投递）
+// 十役各抄过一遍，现在统一从 ../kit.js 取；本文件只留本役独有的判定。
 function atCity(state: OpsState, id: string, city: string): boolean {
   const a = living(state, id)
   return !!a && a.pos.kind === 'city' && a.pos.city === city
@@ -63,26 +55,7 @@ function qiStrongNear(state: OpsState, city: string, hops: number, minTroops: nu
     return shortestRoute(state.roads, a.pos.city, city).length <= hops
   })
 }
-function moraleOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = living(state, id)
-    if (a) a.morale = clamp(a.morale + delta, 5, 100)
-  }
-}
-function fatigueOf(state: OpsState, ids: readonly string[], delta: number): void {
-  for (const id of ids) {
-    const a = living(state, id)
-    if (a) a.fatigue = clamp(a.fatigue + delta, 0, 100)
-  }
-}
-function setOrder(state: OpsState, a: OpsArmyState | undefined, task: OpsTask, target: string): void {
-  if (!a || a.removed) return
-  a.order = { task, target, sinceTick: state.tick, arrived: false, waitTicks: 0 }
-  a.route = []
-}
-function orderTo(state: OpsState, ids: readonly string[], target: string, task: OpsTask = 'march'): void {
-  for (const id of ids) setOrder(state, army(state, id), task, target)
-}
+
 /**
  * 中军沿走廊西进。给部队预置 route 会让引擎按「走廊顺序」逐城推进，
  * 而不是每天重新算一遍最短路（否则中军会拐去平陵，被平陵守军拖住）。
@@ -117,31 +90,17 @@ function handanRatio(state: OpsState): number {
 }
 
 // ---------------- 语料 ----------------
-function fill(template: string, params: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, k: string) => params[k] ?? '')
-}
 /**
  * 取一条战报正文：先问 narrator，取不到再用本役语料兜底。
  * rules 会被单测直接调用（decisions/allcampaigns 自己 new 了 makeOpsNarrator()），
  * 那层没有本役专属 key，若不兜底，guiling.* 这类新 key 会静默返回空串。
+ * 实现在 ../kit.js：salt 自增顺序就是「同 seed 复现同一句」的杠杆，十条战役共用同一份。
  */
-function sayLine(state: OpsState, narrative: OpsNarrative, kind: string, params: Record<string, string> = {}): string {
-  const salt = state.narrativeSalt++
-  const fromNarrator = narrative.line(kind, params, salt)
-  if (fromNarrator) return fromNarrator
-  const pool = GUILING_CORPUS[kind]
-  if (pool && pool.length > 0) {
-    const picked = pool[Math.abs(salt) % pool.length] ?? pool[0] ?? ''
-    return fill(picked, params)
-  }
-  return ''
-}
 function say(
   state: OpsState, narrative: OpsNarrative, source: SourceId, place: string, kind: string,
   params: Record<string, string>, confidence: 'high' | 'mid' | 'low', delay = 0, important = true,
 ): void {
-  const text = sayLine(state, narrative, kind, params) || place + '方面有新的军情。'
-  addReport(state, source, place, text, confidence, delay, important)
+  saySoft(state, narrative, GUILING_CORPUS, source, place, kind, params, confidence, delay, important)
 }
 
 // ---------------- 大梁威胁与回师（本役两个核心机制） ----------------
@@ -770,15 +729,7 @@ function deviationOf(state: OpsState, zhaoSaved: boolean): string {
 function round(value: number): number {
   return Math.round(value * 10) / 10
 }
-function dedupe(lines: string[]): string[] {
-  const out: string[] = []
-  for (const line of lines) if (out[out.length - 1] !== line) out.push(line)
-  return out
-}
-function end(state: OpsState, id: string): void {
-  state.over = true
-  state.endingId = id
-}
+// dedupe / end 由 ../kit.js 提供
 
 export default rules
 export { rules as guilingRules }
