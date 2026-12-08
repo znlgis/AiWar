@@ -1,0 +1,59 @@
+name: CI
+
+# 仓库此前的验证全靠本地 pnpm check，没有远端门禁：
+# 谁在本地漏跑一次，坏代码就进 main，而 main 是发布分支。
+# 这个工作流就是把那套本地门禁原样搬到远端，跑的是同一条命令，
+# 所以「本地绿、远端红」这种漂移不会出现——出现就说明环境差异，要修的是环境。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 同一分支的新推送取消上一次未完成的运行：回归要的是最新提交的结论
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: pnpm check（typecheck + test + build + toy 自检）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # pnpm 版本跟本地对齐（本机 11.x）。用 action 装而不靠 corepack，
+      # 是为了让版本号在这里看得见——package.json 里没有 packageManager 字段。
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # 发布分支用 frozen-lockfile：lockfile 与 package.json 不一致时必须红，
+      # 而不是让 CI 自己偷偷改依赖树
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # 跑的是仓库自带的那条链，与本机 pnpm check 完全一致：
+      #   typecheck → test（含 324 行行为指纹）→ build → toy:zip → toy:check → toy:doctor
+      # 其中 zip-dist.py 与 toy_doctor.py 只依赖 Python 标准库，ubuntu 的 python3 够用。
+      - name: Check
+        run: pnpm check
+
+      # 失败时把构建产物传上去：CI 里最贵的信息是「产物长什么样」，
+      # 只看日志复现不了 dist 的差异
+      - name: Upload dist on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-on-failure
+          path: |
+            apps/site/dist
+            release/aiwar-guiling.zip
+          retention-days: 3
