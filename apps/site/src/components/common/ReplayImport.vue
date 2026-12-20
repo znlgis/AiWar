@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { closeReplayImport, loadReplayCode, store } from '../../store/game'
+import { trapTab } from '../../composables/modalFocus'
 
 const code = ref('')
 const error = ref('')
 const pasteArea = ref<HTMLElement | null>(null)
+const dialog = ref<HTMLElement | null>(null)
+let returnFocus: HTMLElement | null = null
 
 function onPaste(evt: ClipboardEvent): void {
   evt.preventDefault()
@@ -25,14 +28,29 @@ function submit(): void {
   const result = loadReplayCode(code.value)
   if (result) error.value = result
 }
-function onKeydown(evt: KeyboardEvent): void { if (evt.key === 'Escape') { evt.preventDefault(); closeReplayImport() } }
-onMounted(async () => { document.addEventListener('keydown', onKeydown); await nextTick(); pasteArea.value?.focus() })
+function onKeydown(evt: KeyboardEvent): void {
+  if (!store.replayImportOpen) return
+  if (evt.key === 'Escape') { evt.preventDefault(); closeReplayImport(); return }
+  trapTab(evt, dialog.value)
+}
+watch(() => store.replayImportOpen, async (open) => {
+  if (open) {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    await nextTick()
+    pasteArea.value?.focus()
+  } else {
+    const back = returnFocus
+    returnFocus = null
+    if (back?.isConnected) back.focus()
+  }
+})
+onMounted(() => document.addEventListener('keydown', onKeydown))
 onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
   <div v-if="store.replayImportOpen" class="overlay" @click.self="closeReplayImport">
-    <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="replay-import-title">
+    <section ref="dialog" class="dialog" role="dialog" aria-modal="true" aria-labelledby="replay-import-title">
       <h2 id="replay-import-title">载入战史回放</h2>
       <p class="hint">回放码只含战役、难度、种子与操作记录，不含对局真值。载入后从开局重演；不会改动已有存档或正在进行的对局。</p>
       <button ref="pasteArea" type="button" class="paste-zone" @paste="onPaste" @click="readClipboard">

@@ -150,6 +150,7 @@ describe('新战役模板（可跑的起点）', () => {
       for (const option of node.options) {
         const state = createOpsState(templateCampaign, 'normal', 1)
         templateRules.opening(state, templateCampaign, makeNarrator())
+        state.pendingNode = node.id
         const before = JSON.stringify({ flags: state.flags, vars: state.vars, orders: Object.fromEntries(Object.entries(state.armies).map(([id, a]) => [id, a.order ? a.order.task + '@' + (a.order.target ?? '') : '-'])), morale: Object.values(state.armies).map(a => Math.round(a.morale)) })
         resolveOpsNode(state, templateCampaign, makeNarrator(), templateRules, node.id, option.id)
         const after = JSON.stringify({ flags: state.flags, vars: state.vars, orders: Object.fromEntries(Object.entries(state.armies).map(([id, a]) => [id, a.order ? a.order.task + '@' + (a.order.target ?? '') : '-'])), morale: Object.values(state.armies).map(a => Math.round(a.morale)) })

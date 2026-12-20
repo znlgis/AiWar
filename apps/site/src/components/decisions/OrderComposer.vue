@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Task, OrderDraft } from '@aiwar/sim'
 import { store, submitOrder, orderPreview, closeOrder, currentPack } from '../../store/game'
+import { trapTab } from '../../composables/modalFocus'
 
 const ui = computed(() => store.ui!)
 const armies = computed(() => ui.value.armies)
@@ -10,6 +11,22 @@ const selectedArmies = ref<string[]>([])
 const task = ref<Task>('march')
 const target = ref('')
 const error = ref('')
+const sheet = ref<HTMLElement | null>(null)
+let returnFocus: HTMLElement | null = null
+function onKeydown(evt: KeyboardEvent): void {
+  if (evt.key === 'Escape') { evt.preventDefault(); cancel(); return }
+  trapTab(evt, sheet.value)
+}
+onMounted(async () => {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  document.addEventListener('keydown', onKeydown)
+  await nextTick()
+  ;(sheet.value?.querySelector<HTMLElement>('.chip:not([disabled])') ?? sheet.value)?.focus()
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
+  if (!store.orderOpen && returnFocus?.isConnected) returnFocus.focus()
+})
 function applyPreset(): void {
   const preset = store.orderPreset
   if (!preset) return
@@ -53,9 +70,9 @@ function cancel() { closeOrder() }
 
 <template>
   <div class="overlay" @click.self="cancel">
-    <div class="sheet">
+    <div ref="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="order-title" tabindex="-1">
       <header>
-        <h2>军令</h2>
+        <h2 id="order-title">军令</h2>
         <p class="muted small">{{ tokenText }} · 有 1–2 日传令延迟，令到方行</p>
       </header>
 

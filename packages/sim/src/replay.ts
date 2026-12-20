@@ -48,7 +48,12 @@ function clone<T>(value: T): T {
 
 /** 旧存档没有回放与证据字段，读入时按空数组兜底，不参与判定。 */
 export function normalizeOpsTelemetry(state: OpsState): OpsState {
-  if (!Array.isArray(state.replayLog)) state.replayLog = []
+  if (!Array.isArray(state.replayLog)) {
+    state.replayLog = []
+    // 只是补空数组会让旧存档在继续游玩后生成「只有后半段动作」的回放码，
+    // 重演必然失配。记住日志不完整，禁止生成/展示会误导人的回放。
+    state.replayIncomplete = true
+  }
   if (!Array.isArray(state.evidenceLog)) state.evidenceLog = []
   if (!Array.isArray(state.intelLeads)) state.intelLeads = []
   return state
@@ -98,6 +103,7 @@ function validAction(raw: unknown): raw is ReplayAction {
 
 /** 生成可分享的回放码。只包含动作，不含任何私有推演真值。 */
 export function makeReplayCode(packId: string, state: OpsState, abandoned = false): ReplayCode {
+  if (state.replayIncomplete) throw new Error('这份存档来自旧版本，缺少完整操作记录，无法生成回放')
   const code: ReplayCode = {
     kind: REPLAY_FORMAT,
     v: REPLAY_VERSION,

@@ -27,7 +27,7 @@ B 站 Toy 互动作品：历史战争推演 + 关键节点决策。十战：《�
 ```bash
 pnpm install
 pnpm dev          # 本地开发
-pnpm test         # 内核、内容与回归测试（sim 6 + content 92）
+pnpm test         # 内核、内容与前端状态测试（sim 28 + content 142 + site 9）
 pnpm build        # 构建 apps/site/dist
 pnpm toy:zip      # 打包 release/aiwar-guiling.zip（包根 index.html）
 pnpm toy:check    # Toy 发布自检（check-toy.mjs，本项目定制）
@@ -52,11 +52,15 @@ pnpm build && pnpm preview:toy   # http://127.0.0.1:4173/toy/aiwar-guiling/index
 | `pnpm smoke:render` | Vue 是否挂载、地图/战报是否渲染、速度控件是否 ×1→×2→×4 循环、标签是否重叠、有无站外请求与控制台异常 | 任一项不满足即退出码非 0 |
 | `pnpm smoke:offline` | 390×844 竖屏走一遍标题→简报→推演→决策，查站外请求、控制台错误、横向溢出 | 同上 |
 | `pnpm check:replay` | 走完整局→证据面板→回放播放/解密→复制与粘贴导入→坏码→旧存档继续，校验存档不被改动、手机无溢出 | 任一项断言失败即退出码非 0 |
+| `pnpm check:session` | 损坏存档保护、弃局清档与回放标记、待决倒计时刷新恢复、军令与定策弹窗焦点、回放导入焦点回位 | 任一项断言失败即退出码非 0 |
 | `pnpm check:ui` | 缩放按钮与真实指针拖拽是否改变地图 transform、音效开关是否翻面 | transform 未变或文案未变 |
 | `pnpm check:mobile` | 竖屏布局指标与触控目标尺寸 | 横向溢出 |
 | `pnpm shot` / `pnpm shot:result` | 常规四图 / 单步推到结算页并回读战报 DOM | 仅截图，不判失败 |
 
 截图落在 `.shots/`（已 gitignore）。浏览器 profile 放系统临时目录，不在仓库里累积。
+
+远端 `.github/workflows/ci.yml` 有两个 job：`check` 在 Ubuntu 跑 `pnpm check`；`browser` 构建后在 `/toy/aiwar-guiling/` 子路径起预览，用 Chromium 跑 `smoke:render`、`smoke:offline`、`check:session`、`check:replay`、`check:mobile`、`check:ui`。`check-toy` 会扫描外链语法、逐条解压核对 ZIP 的载荷 CRC；`cdp.mjs` 统一开启 Network 域并在请求数为零时判失败，避免离线检查空转。浏览器 job 需要 GitHub 托管 runner 上的 Chrome/Chromium。
+
 
 ## 目录
 

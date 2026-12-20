@@ -222,6 +222,8 @@ export interface OpsState {
   memoModes?: Record<string, string>
   /** 下一个军前机宜的触发日；缺省按 campaign.pacing 初始化 */
   nextMemoTick?: number
+  /** 旧存档没有操作记录：从这一刻起的动作无法从开局完整重演，明确禁用回放 */
+  replayIncomplete?: boolean
 }
 
 /** 情报线索的种类：指向不同决策面，而不是重复播报兵力 */
@@ -231,7 +233,7 @@ export type IntelSkill = 'reinforce' | 'logistics' | 'weather' | 'morale' | 'int
 export type IntelVerdict = 'confirmed' | 'false' | 'unclear'
 
 /** 线索的玩家可见状态 */
-export type IntelLeadStatus = 'unverified' | 'confirmed' | 'refuted' | 'expired'
+export type IntelLeadStatus = 'unverified' | 'confirmed' | 'refuted' | 'expired' | 'inconclusive'
 
 export interface IntelLead {
   id: string

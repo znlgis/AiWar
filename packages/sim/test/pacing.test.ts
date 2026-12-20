@@ -55,9 +55,9 @@ describe('节奏与军前机宜', () => {
   })
 
   it('三类情境的选项都留下可观察后果，且应用与生成时情景绑定', () => {
-    for (const mode of ['food', 'tired', 'calm'] as const) {
+    for (const mode of ['food', 'tired', 'pressured', 'calm'] as const) {
       const s = fresh()
-      s.tokens = 2
+      s.tokens = mode === 'pressured' ? 1 : 2
       if (mode === 'food') s.armies['red-1']!.foodDays = 3
       if (mode === 'tired') s.armies['red-1']!.fatigue = 70
       else s.armies['red-1']!.fatigue = 0
@@ -73,6 +73,32 @@ describe('节奏与军前机宜', () => {
       expect(applyMemo(s, campaign, node.id, 'opt1')).toBe(true)
       expect(s.vars['memo:' + node.id + ':opt1']).toBe(1)
     }
+  })
+
+  it('低度疲劳不会误入疲劳模式；平稳短议的侦察选择实际耗令牌并获得研判加成', () => {
+    const s = fresh()
+    s.tokens = 2
+    s.armies['red-1']!.fatigue = 10
+    const calm = buildMemo(s, campaign, 1)!
+    expect(s.memoModes?.[calm.id]).toBe('calm')
+    expect(calm.options[0]?.label).toContain('斥候')
+    applyMemo(s, campaign, calm.id, 'opt1')
+    expect(s.tokens).toBe(1)
+    expect(s.vars.memoRecon).toBe(1)
+    expect(s.vars.scouting).toBe(1)
+    expect(s.armies['red-1']!.fatigue).toBe(10)
+
+    // 令牌吃紧的选项与效果也必须一致：选项二是斥候，不是疲劳恢复
+    const p = fresh()
+    p.tokens = 1
+    p.armies['red-1']!.fatigue = 10
+    const pressured = buildMemo(p, campaign, 1)!
+    expect(p.memoModes?.[pressured.id]).toBe('pressured')
+    expect(pressured.options[1]?.label).toContain('斥候')
+    applyMemo(p, campaign, pressured.id, 'opt2')
+    expect(p.tokens).toBe(0)
+    expect(p.vars.scouting).toBe(1)
+    expect(p.armies['red-1']!.fatigue).toBe(10)
   })
 
   it('短议可逾时、可回放，且不进入战役静态节点表', () => {

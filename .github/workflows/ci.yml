@@ -1,9 +1,8 @@
 name: CI
 
-# 仓库此前的验证全靠本地 pnpm check，没有远端门禁：
-# 谁在本地漏跑一次，坏代码就进 main，而 main 是发布分支。
-# 这个工作流就是把那套本地门禁原样搬到远端，跑的是同一条命令，
-# 所以「本地绿、远端红」这种漂移不会出现——出现就说明环境差异，要修的是环境。
+# 仓库的远端门禁：纯 Node/Python 发布链 + 真实 Chromium 浏览器回归。
+# check 与本地 pnpm check 跑同一条链；browser 把此前只能本地手动跑的冒烟、
+# 回放、存档与模态焦点脚本搬到每个 push / PR 上。
 on:
   push:
     branches: [main]
@@ -56,4 +55,62 @@ jobs:
           path: |
             apps/site/dist
             release/aiwar-guiling.zip
+          retention-days: 3
+
+  browser:
+    name: 浏览器回归（Chromium）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      # ubuntu-latest 通常预装 Google Chrome；若 runner 镜像调整，这里直接报错而不是假跳过。
+      - name: Browser regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${CHROME:-}" ]; then
+            for candidate in google-chrome google-chrome-stable chromium chromium-browser; do
+              if command -v "$candidate" >/dev/null 2>&1; then export CHROME="$(command -v "$candidate")"; break; fi
+            done
+          fi
+          echo "CHROME=${CHROME:-missing}"
+          node scripts/preview-toy-subpath.mjs apps/site/dist > preview.log 2>&1 &
+          PREVIEW_PID=$!
+          trap 'kill "$PREVIEW_PID" 2>/dev/null || true' EXIT
+          for i in {1..40}; do
+            if curl -fsS http://127.0.0.1:4173/toy/aiwar-guiling/index.html >/dev/null; then break; fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:4173/toy/aiwar-guiling/index.html >/dev/null
+          node scripts/smoke-render.mjs
+          node scripts/smoke-offline.mjs
+          node scripts/check-session.mjs
+          node scripts/check-replay.mjs
+          node scripts/check-mobile.mjs
+          node scripts/check-ui.mjs
+
+      - name: Upload browser screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-shots-on-failure
+          path: |
+            .shots
+            preview.log
           retention-days: 3

@@ -29,7 +29,7 @@ const sourceIcon: Record<string, string> = {
   scout: '候', border: '亭', deserter: '卒', merchant: '商', envoy: '使', court: '廷', counsel: '谋', note: '报',
 }
 const skillLabel: Record<string, string> = { reinforce: '增援', logistics: '粮道', weather: '天时', morale: '军心', intent: '动向' }
-const leadStatus: Record<string, string> = { unverified: '待核', confirmed: '已核实', refuted: '已查明不实', expired: '已过时' }
+const leadStatus: Record<string, string> = { unverified: '待核', confirmed: '已核实', refuted: '已查明不实', expired: '已过时', inconclusive: '核验难定' }
 const visibleLeads = computed(() => [...ui.value.intelLeads].filter(l => l.arriveTick <= ui.value.tick).sort((a, b) => b.arriveTick - a.arriveTick))
 function canVerify(city: string): boolean {
   const c = ui.value.cities.find(x => x.id === city)
@@ -56,10 +56,11 @@ function askVerify(city: string): void { openOrderFor('scout', city) }
           <article v-for="l in visibleLeads" :key="l.id" class="lead" :data-status="l.status">
             <div class="lead-meta"><span class="lead-kind">{{ skillLabel[l.skill] ?? '传闻' }}</span><span>{{ l.place }}</span><span>送达 第{{ l.arriveTick + 1 }}日</span><em>{{ leadStatus[l.status] }}</em></div>
             <p>{{ l.text }}</p>
-            <small v-if="l.status === 'confirmed' || l.status === 'refuted'">{{ l.finding }}</small>
+            <small v-if="l.status === 'confirmed' || l.status === 'refuted' || l.status === 'inconclusive'">{{ l.finding }}</small>
             <div class="lead-foot">
               <span v-if="l.status === 'unverified'">须于第{{ l.expiresTick + 1 }}日前核实</span>
               <span v-else-if="l.status === 'expired'">线索已过时，仅供回看</span>
+              <span v-else-if="l.status === 'inconclusive'">核验难以确认，未计入研判</span>
               <button v-if="l.status === 'unverified' && canVerify(l.city)" type="button" class="lead-btn" @click="askVerify(l.city)">派兵侦察 {{ l.place }} 核验</button>
             </div>
           </article>

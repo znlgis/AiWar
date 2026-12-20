@@ -35,7 +35,7 @@ function cycleSpeed(): void {
         </button>
         <button class="ctl" @click="step" :disabled="!ui.paused">单步</button>
         <button class="ctl" @click="cycleSpeed">{{ speedLabel }}</button>
-        <button class="ctl primary" @click="openOrder">军令</button>
+        <button class="ctl primary" :disabled="!!ui.pendingNode" @click="openOrder">军令</button>
         <button class="ctl ghost" :title="audioState.enabled ? '关闭音效' : '开启音效'" @click="toggleAudio">{{ audioState.enabled ? '音效开' : '音效关' }}</button>
         <button class="ctl ghost" @click="abandon">放弃</button>
       </div>

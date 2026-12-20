@@ -46,9 +46,11 @@ try {
   console.log('external requests:', external.length ? JSON.stringify(external.slice(0, 5)) : 'none')
 
   if (mounted !== true) { console.error('Vue 未挂载'); code = 1 }
+  if (!decided) { console.error('决策弹窗未能在轮询窗口内完成'); code = 1 }
   if (!shape?.svg || shape?.roads < 3) { console.error('地图未渲染'); code = 1 }
   if (shape?.overflow) { console.error('移动端出现横向溢出'); code = 1 }
   if (external.length) { console.error('出现站外请求'); code = 1 }
+  if (page.requests.length === 0) { console.error('没有采集到任何网络请求，离线检查无效'); code = 1 }
   if (page.errors.length) { console.error('页面错误 ' + page.errors.length + ' 条'); for (const e of page.errors.slice(0, 8)) console.error(' - ' + e); code = 1 }
   else console.log('无控制台错误')
 } finally {

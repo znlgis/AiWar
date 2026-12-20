@@ -32,7 +32,7 @@ try {
     if (metrics.overflow) { console.error('出现横向溢出 scrollW=' + metrics.scrollW + ' vw=' + metrics.vw); code = 1 }
     // 触控目标至少 32px：低于这个值在手机上点不准
     const tiny = (metrics.btns ?? []).filter((b) => b.r.h > 0 && b.r.h < 32)
-    if (tiny.length) console.warn('触控目标过小：' + tiny.map((b) => b.txt + '(' + Math.round(b.r.h) + 'px)').join(' '))
+    if (tiny.length) { console.error('触控目标过小（<32px）：' + tiny.map((b) => b.txt + '(' + Math.round(b.r.h) + 'px)').join(' ')); code = 1 }
   }
   if (page.errors.length) { console.error('页面错误 ' + page.errors.length + ' 条'); for (const e of page.errors.slice(0, 5)) console.error(' - ' + e); code = 1 }
 } finally {

@@ -51,6 +51,7 @@ try {
     await sleep(70)
   }
   console.log('reached', reached, 'steps', steps)
+  if (!reached) { console.error('400 轮内没走到结算页'); process.exitCode = 1 }
   await shot(reached ? '60-result-top' : '60-no-result')
   if (reached) {
     const info = await ev("(()=>({verdict:(document.querySelector('.verdict')||{}).textContent,headline:(document.querySelector('.ending')||{}).textContent,chronicle:document.querySelectorAll('.chronicle li').length,metrics:document.querySelectorAll('.metric').length,reading:document.querySelectorAll('.reading').length,decisions:document.querySelectorAll('.decisions tbody tr').length,turn:(document.querySelector('.turn')||{}).textContent,hint:(document.querySelector('.loss p')||{}).textContent}))()")

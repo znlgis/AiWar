@@ -44,7 +44,9 @@ try {
   console.log('render:', JSON.stringify(shape))
   await shot('smoke-4-battle-later')
 
-  if (mounted !== true || !shape?.svg || shape?.roads < 3) { console.error('渲染检查未通过'); code = 1 }
+  if (mounted !== true || !shape?.svg || shape?.roads < 3 || shape?.reports < 1 || shape?.cities < 1) {
+    console.error('渲染检查未通过：挂载、地图、城名与战报都必须有真实内容'); code = 1
+  }
 
   // 标签遮挡回归：城名/地形名/河名/部队名两两重叠超过 12% 即失败。
   // 这几类标签各自有避让逻辑，改动布局时很容易只修好其中一对。
@@ -66,10 +68,12 @@ try {
     return out
   })()`)
   console.log('label collisions:', Array.isArray(collisions) ? (collisions.length ? JSON.stringify(collisions) : 'none') : collisions)
-  if (Array.isArray(collisions) && collisions.length) { console.error('地图标签重叠 ' + collisions.length + ' 处'); code = 1 }
+  if (!Array.isArray(collisions)) { console.error('无法读取地图标签碰撞结果：' + collisions); code = 1 }
+  else if (collisions.length) { console.error('地图标签重叠 ' + collisions.length + ' 处'); code = 1 }
 
   // 站外请求：离线可玩是发布硬要求，出现任何外部域名都算失败
-  const external = externalRequests(page.requests)
+  if (page.requests.length === 0) { console.error('没有采集到任何网络请求，离线检查无效'); code = 1 }
+  const external = externalRequests(page.requests, new URL(URL_).origin)
   console.log('external requests:', external.length ? JSON.stringify(external.slice(0, 5)) : 'none')
   if (external.length) { console.error('出现站外请求'); code = 1 }
 

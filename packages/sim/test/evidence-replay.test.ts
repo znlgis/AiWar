@@ -167,6 +167,23 @@ describe('离线战史回放', () => {
     expect(noNode.ok).toBe(false)
   })
 
+  it('只能结算当前挂起节点的合法选项；越权或伪造选项不改变状态', () => {
+    const state = fresh()
+    expect(resolveOpsNode(state, campaign, narrative, rules, 'd1', 'opt1')).toBe(false)
+    advanceOpsDay(state, campaign, narrative, rules)
+    const before = JSON.stringify(state)
+    expect(resolveOpsNode(state, campaign, narrative, rules, 'd2', 'opt1')).toBe(false)
+    expect(resolveOpsNode(state, campaign, narrative, rules, 'd1', 'not-an-option')).toBe(false)
+    expect(JSON.stringify(state)).toBe(before)
+
+    const code = makeReplayCode('replay-test', state)
+    const forged = [{ kind: 'day' as const }, { kind: 'choice' as const, nodeId: 'd1', optionId: 'hax' }]
+    const res = replayOps(campaign, narrative, rules, code.difficulty, code.seed, forged)
+    expect(res.ok).toBe(false)
+    expect(res.failedAt).toBe(1)
+    expect(res.error).toContain('无法生效')
+  })
+
   it('旧状态缺日志时兜底为空数组并可继续记录', () => {
     const state = fresh()
     delete (state as Partial<OpsState>).replayLog
@@ -176,5 +193,7 @@ describe('离线战史回放', () => {
     expect(state.evidenceLog).toEqual([])
     advanceOpsDay(state, campaign, narrative, rules)
     expect(state.replayLog).toEqual([{ kind: 'day' }])
+    expect(state.replayIncomplete).toBe(true)
+    expect(() => makeReplayCode('replay-test', state)).toThrow(/缺少完整操作记录/)
   })
 })

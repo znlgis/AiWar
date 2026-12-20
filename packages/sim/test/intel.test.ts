@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   advanceOpsDay, compactReports, createOpsState, issueOpsOrder, leadSummary, normalizeOpsTelemetry,
-  visibleLeads, type OpsCampaign, type OpsNarrative, type OpsRules, type OpsState,
+  visibleLeads, verifyIntelLeads, type OpsCampaign, type OpsNarrative, type OpsRules, type OpsState,
 } from '../src/index.js'
 
 const campaign: OpsCampaign = {
@@ -88,7 +88,7 @@ describe('情报线索', () => {
     expect(after.find(l => l.id === 'lead-ok')).toMatchObject({ status: 'confirmed', finding: '核查属实。' })
     expect(after.find(l => l.id === 'lead-ok')).not.toHaveProperty('verdict')
     const summary = leadSummary(state)
-    expect(summary).toEqual({ open: 1, confirmed: 1, refuted: 1, expired: 0 })
+    expect(summary).toEqual({ open: 1, confirmed: 1, refuted: 1, expired: 0, inconclusive: 0 })
   })
 
   it('未核验线索过期；难度越高到达越慢且新线索越稀', () => {
@@ -124,5 +124,70 @@ describe('情报线索', () => {
     expect(compactReports(list, 4).map(r => r.id)).toEqual(['1'])
     expect(compactReports(list, 6).map(r => r.id)).toEqual(['1'])
     expect(compactReports(list, 8).map(r => r.id)).toEqual(['1', '4'])
+  })
+
+  it('线索的隐藏判决与核验回执措辞一致，不出现「不实」却被判属实', () => {
+    for (const d of ['hist', 'normal', 'hard', 'hell'] as const) {
+      for (let seed = 1; seed <= 12; seed++) {
+        const state = fresh(d, seed)
+        run(state, 40)
+        for (const lead of state.intelLeads ?? []) {
+          expect(['confirmed', 'false']).toContain(lead.verdict)
+          if (lead.verdict === 'confirmed') expect(lead.finding).toContain('属实')
+          else expect(lead.finding).not.toContain('属实')
+        }
+      }
+    }
+  })
+
+  it('过了截止日不能补领确认奖励；难以定论与自然过期是不同状态', () => {
+    const state = fresh()
+    state.tick = 12
+    const mk = (id: string, verdict: 'confirmed' | 'unclear', expiresTick: number) => ({
+      id, skill: 'morale' as const, text: '军心不稳', city: 'a', place: 'A城', source: 'counsel' as const,
+      confidence: 'low' as const, issuedTick: 5, arriveTick: 6, expiresTick, status: 'unverified' as const, verdict,
+      finding: verdict === 'confirmed' ? '核查属实：军心不稳。' : '核查难定：士气仍可维持。',
+    })
+    state.intelLeads = [mk('late', 'confirmed', 11), mk('on-time', 'confirmed', 12), mk('unclear', 'unclear', 20)]
+    const done = verifyIntelLeads(state, narrative, 'a')
+    expect(done.map(l => l.id)).toEqual(['on-time', 'unclear'])
+    expect(state.intelLeads.find(l => l.id === 'late')?.status).toBe('expired')
+    expect(state.intelLeads.find(l => l.id === 'late')?.verifiedTick).toBeUndefined()
+    expect(state.intelLeads.find(l => l.id === 'on-time')).toMatchObject({ status: 'confirmed', verifiedTick: 12 })
+    expect(state.intelLeads.find(l => l.id === 'unclear')).toMatchObject({ status: 'inconclusive', verifiedTick: 12 })
+    expect(state.vars.reconBonus).toBe(1)
+    expect(leadSummary(state)).toMatchObject({ confirmed: 1, inconclusive: 1, expired: 1 })
+    expect(visibleLeads(state, campaign).find(l => l.id === 'unclear')).toMatchObject({ status: 'inconclusive', finding: '核查难定：士气仍可维持。' })
+    expect(state.reports.some(r => r.text.includes('未计入研判'))).toBe(true)
+  })
+
+  it('侦察加成在次日情报判定时确实生效且只消费一次', () => {
+    let boosted = 0
+    let baseline = 0
+    for (let seed = 1; seed <= 60; seed++) {
+      const a = fresh('normal', seed)
+      const b = fresh('normal', seed)
+      a.vars.scouting = 1
+      b.vars.scouting = 0
+      advanceOpsDay(a, campaign, narrative, rules)
+      advanceOpsDay(b, campaign, narrative, rules)
+      const tracesA = a.traces.filter(t => t.armyId !== 'false').length
+      const tracesB = b.traces.filter(t => t.armyId !== 'false').length
+      if (tracesA > tracesB) boosted++
+      else if (tracesA < tracesB) baseline++
+      expect(a.vars.scouting).toBe(0)
+    }
+    expect(boosted).toBeGreaterThan(baseline)
+    expect(boosted).toBeGreaterThan(5)
+
+    // 发令侦察：日末写入加成，次日情报判定读取后再清除。
+    const s = fresh()
+    issueOpsOrder(s, { task: 'scout', armyIds: ['red-1'], target: 'a' })
+    advanceOpsDay(s, campaign, narrative, rules)
+    expect(s.vars.scouting).toBe(1)
+    // 停止持续侦察后，下一日 intelTick 消费掉加成，不应永久挂着。
+    s.armies['red-1']!.order = null
+    advanceOpsDay(s, campaign, narrative, rules)
+    expect(s.vars.scouting).toBe(0)
   })
 })

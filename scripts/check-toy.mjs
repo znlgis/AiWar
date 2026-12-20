@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 
 // ============================================================================
 // BambooBuddy 的 Toy 发布自检
@@ -138,10 +139,43 @@ const hostAllowed = (url) => {
   return CONFIG.allowHosts.some((allowed) => host === allowed || host.endsWith('.' + allowed));
 };
 const externalLoads = [];
+const isExternalUrl = (raw) => {
+  const candidate = raw.trim();
+  if (!/^(?:https?:)?\/\//i.test(candidate)) return false;
+  try {
+    return !hostAllowed(/^\/\//.test(candidate) ? 'https:' + candidate : candidate);
+  } catch { return true; }
+};
 for (const [name, text] of texts) {
-  if (!/\.(?:html|htm|css)$/.test(name)) continue;
-  for (const m of text.matchAll(/(?:src|href)\s*=\s*["'](https?:\/\/[^"']+)/g)) {
-    if (!hostAllowed(m[1])) externalLoads.push(name + ' -> ' + m[1]);
+  // 只扫真正会触发加载的语法。像源码注释、许可证里的文档 URL 不等于加载；
+  // 但 CSS 的 url()/@import、HTML 的 src/href/srcset、脚本的 import()/fetch()
+  // 都是实打实的站外资源入口，不能只靠「文本警告」放行。
+  if (/\.(?:html|htm)$/.test(name)) {
+    for (const m of text.matchAll(/\b(?:src|href|poster)\s*=\s*["']([^"']+)["']/gi)) {
+      if (isExternalUrl(m[1])) externalLoads.push(name + ' -> ' + m[1]);
+    }
+    for (const tag of text.matchAll(/\bsrcset\s*=\s*["']([^"']+)["']/gi)) {
+      for (const part of tag[1].split(',')) {
+        const url = part.trim().split(/\s+/)[0] ?? '';
+        if (isExternalUrl(url)) externalLoads.push(name + ' -> ' + url);
+      }
+    }
+  }
+  if (/\.css$/.test(name)) {
+    for (const m of text.matchAll(/url\(\s*["']?([^\s"')]+)/gi)) {
+      if (isExternalUrl(m[1])) externalLoads.push(name + ' -> ' + m[1]);
+    }
+    for (const m of text.matchAll(/@import\s+(?:url\(\s*)?["']?([^\s"');]+)/gi)) {
+      if (isExternalUrl(m[1])) externalLoads.push(name + ' -> ' + m[1]);
+    }
+  }
+  if (/\.(?:js|mjs)$/.test(name)) {
+    for (const m of text.matchAll(/(?:\bfetch|\bimportScripts|\bimport|\bnew\s+Worker|\bnew\s+EventSource|\bnew\s+WebSocket|\bsendBeacon)\s*\(\s*["'`]((?:https?:)?\/\/[^"'`\s]+)/gi)) {
+      if (isExternalUrl(m[1])) externalLoads.push(name + ' -> ' + m[1]);
+    }
+    for (const m of text.matchAll(/\b(?:from|import)\s*["']((?:https?:)?\/\/[^"']+)["']/gi)) {
+      if (isExternalUrl(m[1])) externalLoads.push(name + ' -> ' + m[1]);
+    }
   }
 }
 if (externalLoads.length === 0) ok('没有站外资源加载');
@@ -253,7 +287,13 @@ else {
   if (!existsSync(zipPath)) fail('没找到 ' + CONFIG.zip + '（先 pnpm toy:zip）');
   else {
     const buf = readFileSync(zipPath);
-    const entries = readZipEntries(buf);
+    let entries = null;
+    try {
+      entries = readZipEntries(buf);
+    } catch (error) {
+      fail('zip 无法完整解压校验：' + (error instanceof Error ? error.message : String(error)));
+    }
+    if (entries) {
     const names = entries.map((e) => e.name);
     if (buf.length > LIMITS.packageBytes) fail('zip ' + mb(buf.length) + ' MB 超过 50 MB');
     else ok('zip ' + mb(buf.length) + ' MB / 上限 50 MB');
@@ -277,15 +317,17 @@ else {
       const actual = crc32(readFileSync(local));
       if (actual !== entry.crc || statSync(local).size !== entry.size) stale.push(entry.name + '（内容已变）');
     }
-    if (stale.length === 0) ok('zip 与当前 dist 内容一致（' + entries.length + ' 项 CRC 校验）');
+    if (stale.length === 0) ok('zip 已逐项解压校验，且与当前 dist 内容一致（' + entries.length + ' 项）');
     else {
       for (const s of stale.slice(0, 6)) fail('zip 是旧的，请重新 pnpm toy:zip：' + s);
       if (stale.length > 6) fail('……另有 ' + (stale.length - 6) + ' 项与 dist 不一致');
     }
     const inZip = new Set(entries.filter((e) => !e.name.endsWith('/')).map((e) => e.name));
+    if (inZip.size !== entries.filter((e) => !e.name.endsWith('/')).length) fail('zip 内有重名条目');
     const missingInZip = shipped.map(relOf).filter((n) => !inZip.has(n));
     if (missingInZip.length === 0) ok('dist 里要发布的文件都进了 zip');
     else for (const n of missingInZip.slice(0, 6)) fail('zip 漏掉了产物文件：' + n);
+    }
   }
 }
 
@@ -295,18 +337,31 @@ function readZipEntries(buf) {
   for (let i = buf.length - 22; i >= 0 && i > buf.length - 22 - 65536; i--) {
     if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
   }
-  if (eocd < 0) return [];
+  if (eocd < 0) throw new Error('找不到 ZIP 结束目录');
   const count = buf.readUInt16LE(eocd + 10);
   let p = buf.readUInt32LE(eocd + 16);
   const entries = [];
   for (let i = 0; i < count; i++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    if (p < 0 || p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new Error('中央目录不完整或已损坏');
+    const method = buf.readUInt16LE(p + 10);
+    const flags = buf.readUInt16LE(p + 8);
     const crc = buf.readUInt32LE(p + 16);
     const compSize = buf.readUInt32LE(p + 20);
     const size = buf.readUInt32LE(p + 24);
     const nameLen = buf.readUInt16LE(p + 28);
     const extraLen = buf.readUInt16LE(p + 30);
     const commentLen = buf.readUInt16LE(p + 32);
+    const localOffset = buf.readUInt32LE(p + 42);
+    if (flags & 1) throw new Error('不支持加密条目');
+    if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) throw new Error('本地文件头损坏');
+    const dataStart = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
+    if (dataStart + compSize > buf.length) throw new Error('压缩数据越界');
+    const data = buf.subarray(dataStart, dataStart + compSize);
+    let payload;
+    if (method === 0) payload = data;
+    else if (method === 8) payload = inflateRawSync(data);
+    else throw new Error('不支持的压缩方式 ' + method);
+    if (payload.length !== size || crc32(payload) !== crc) throw new Error('解压后大小或 CRC 不匹配');
     entries.push({ name: buf.toString('utf8', p + 46, p + 46 + nameLen), crc, compSize, size });
     p += 46 + nameLen + extraLen + commentLen;
   }

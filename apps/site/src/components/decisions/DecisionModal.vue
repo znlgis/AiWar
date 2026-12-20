@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { store, choose, currentPack } from '../../store/game'
+import { trapTab } from '../../composables/modalFocus'
 
 const ui = computed(() => store.ui!)
 const selected = ref<string>('')
@@ -26,7 +27,9 @@ function focusFirstOption(): void {
   ;(first ?? sheet.value)?.focus()
 }
 function onKeydown(evt: KeyboardEvent): void {
-  if (evt.key === 'Escape') { evt.preventDefault(); focusFirstOption() }
+  if (!ui.value.pendingNode) return
+  if (evt.key === 'Escape') { evt.preventDefault(); focusFirstOption(); return }
+  trapTab(evt, sheet.value)
 }
 watch(() => ui.value.pendingNode, async (id) => {
   if (!id) return
@@ -82,7 +85,7 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKeydown) })
           </div>
           <div v-if="(ui.evidence.intel ?? []).length" class="evidence-traces">
             <b>当时在案的研判线索</b>
-            <p v-for="l in ui.evidence.intel ?? []" :key="l.id">{{ l.place }} · {{ l.status === 'unverified' ? '待核' : l.status === 'confirmed' ? '已核实' : l.status === 'refuted' ? '已查明不实' : '已过时' }} · {{ l.finding ?? l.text }}</p>
+            <p v-for="l in ui.evidence.intel ?? []" :key="l.id">{{ l.place }} · {{ l.status === 'unverified' ? '待核' : l.status === 'confirmed' ? '已核实' : l.status === 'refuted' ? '已查明不实' : l.status === 'inconclusive' ? '核验难定' : '已过时' }} · {{ l.finding ?? l.text }}</p>
           </div>
         </div>
       </section>

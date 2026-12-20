@@ -33,19 +33,22 @@ export function buildMemo(state: OpsState, campaign: OpsCampaign, seq: number): 
   const pressured = state.tokens <= 1
   const weather = campaign.weather.find(w => w.id === state.weather)?.label ?? '晴'
   const options: DecisionNodeDef['options'] = []
-  if (lowFood > 0) {
+  // 选项、说明与结算必须看同一个分支。直接判断 tired 会在平均疲劳只要大于 0
+  // 时把「平稳」误记为「疲劳」，令玩家看到的军前机宜与实际结算效果不一致。
+  const mode = lowFood > 0 ? 'food' : tired > 38 ? 'tired' : pressured ? 'pressured' : 'calm'
+  if (mode === 'food') {
     options.push(
       { id: 'opt1', label: '就地筹粮，续补前线', desc: '从最近的我方城邑调粮：缓解缺粮，但耗一枚军令牌。', hint: '粮足才能久持。' },
       { id: 'opt2', label: '节粮减炊，撑过这几天', desc: '全军省粮：粮荒稍缓，士气略挫。', hint: '不耗军令牌，但军心会受累。' },
       { id: 'opt3', label: '不另调粮，按原计划行动', desc: '不予干预，保全军令牌与士气。', hint: '缺粮的部队须尽快破局。' },
     )
-  } else if (tired > 38) {
+  } else if (mode === 'tired') {
     options.push(
       { id: 'opt1', label: '轮换休整，养精蓄锐', desc: '令疲惫各部就地休整：疲劳下降、士气回升，但进攻节奏放缓。', hint: '休整不耗军令牌。' },
       { id: 'opt2', label: '犒赏三军，提振士气', desc: '耗一枚军令牌筹办犒赏：士气上升，疲劳稍减。', hint: '适合决战前用。' },
       { id: 'opt3', label: '催促进兵，不许喘息', desc: '强令各部继续行动：士气与疲劳承压，换取一枚军令牌。', hint: '攻势不能停，但兵会累。' },
     )
-  } else if (pressured) {
+  } else if (mode === 'pressured') {
     options.push(
       { id: 'opt1', label: '整肃军纪，严明号令', desc: '紧缩军纪：士气回升、军令用度稍宽，但疲劳略增。', hint: '号令严明，临阵不乱。' },
       { id: 'opt2', label: '广派斥候，探明虚实', desc: '加强侦察：下一次目击更准，但耗一枚军令牌。', hint: '情报也是军令换来的。' },
@@ -58,7 +61,6 @@ export function buildMemo(state: OpsState, campaign: OpsCampaign, seq: number): 
       { id: 'opt3', label: '按既定方略，不另生枝节', desc: '不另作部署：保住军令牌与原有节奏。', hint: '专注主线。' },
     )
   }
-  const mode = lowFood ? 'food' : tired ? 'tired' : pressured ? 'pressured' : 'calm'
   ;(state.memoModes ?? (state.memoModes = {}))['memo-' + seq] = mode
   return {
     id: 'memo-' + seq,

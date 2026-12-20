@@ -22,6 +22,7 @@ describe('每个决策选项都必须有可观测后果（十战）', () => {
         for (const option of node.options) {
           // 每个选项用一份独立的新局面，避免前序效果污染判定
           const fresh = createOpsState(pack.campaign, 'normal', 1)
+          fresh.pendingNode = node.id
           const before = fingerprint(fresh)
           resolveOpsNode(fresh, pack.campaign, pack.narrative, pack.rules, node.id, option.id)
           const after = fingerprint(fresh)

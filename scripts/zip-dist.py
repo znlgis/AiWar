@@ -20,11 +20,15 @@ def main() -> int:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     total = 0
     with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for p in sorted(files):
+        for p in sorted(files, key=lambda path: path.relative_to(DIST).as_posix()):
             # 固定时间戳与权限位：zipfile.write 会写入文件 mtime，同样源码两次打包
             # 会得到不同字节，发布包无法复现、也无法用 diff 判断是否同一版。
             info = zipfile.ZipInfo(p.relative_to(DIST).as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
+            # 显式固定来源平台。ZipInfo 默认在 Windows 用 DOS(0)、其他平台用 UNIX(3)，
+            # 仅这一字节不同就会让同一份 dist 的 zip 哈希跨平台对不上。
+            info.create_system = 3
+            info.create_version = 20
             info.external_attr = 0o644 << 16
             zf.writestr(info, p.read_bytes())
             total += p.stat().st_size

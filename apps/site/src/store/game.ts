@@ -7,6 +7,7 @@ import {
 } from '@aiwar/sim'
 import { PACKS, getPack } from '@aiwar/content'
 import { projectOps, type UiState, type ViewName } from './project'
+import { createSavePayload, parseSave, saveKey } from './persistence'
 import { sfx } from '../audio/sfx'
 
 export type { ViewName, UiState }
@@ -22,6 +23,9 @@ export const store = reactive({
   orderOpen: false,
   hasSave: false,
   savedPacks: [] as string[],
+  /** 存在但无法解析的存档：保留原档并禁止用新局静默覆盖 */
+  invalidPacks: [] as string[],
+  saveError: '',
   /** 只读回放会话；不写入对局存档，也不驱动正常推演计时器 */
   replay: null as ReplaySession | null,
   replayImportOpen: false,
@@ -65,6 +69,8 @@ export interface ReplayTruth {
 export interface ReplaySession {
   view: ReplayViewState
   back: 'result' | 'title'
+  /** 从标题页导入回放时记住原先选中的战役与难度，退出后恢复 */
+  restoreSelection?: { packId: string; difficulty: DifficultyId }
 }
 
 export function currentPack() {
@@ -76,11 +82,17 @@ let ops: OpsState | null = null
 let timer: number | null = null
 let decisionTimer: number | null = null
 let lastReportSeq = 0
+/** 当前内存对局是否以弃局收尾：禁止隐藏页面时把已删除的存档写回 */
+let abandonedSession = false
+/** 待决节点的绝对截止时刻；刷新后沿用，不能靠重开计时器白拿时间 */
+let decisionDeadline: number | null = null
 
-const SAVE_PREFIX = 'aiwar.save.v2.'
+function packOfState(state: OpsState | null): ReturnType<typeof currentPack> | null {
+  return state ? PACKS.find(pack => pack.id === state.campaignId) ?? null : null
+}
 
 function packDifficulty() {
-  return currentPack().difficulty[store.difficulty]
+  return (packOfState(ops) ?? currentPack()).difficulty[ops?.difficulty ?? store.difficulty]
 }
 
 function activeState(): OpsState | null {
@@ -109,8 +121,9 @@ function toScore(raw: OpsScore, pack: ReturnType<typeof currentPack>): Score {
 }
 
 function projectNow(abandoned = false): UiState {
-  const pack = currentPack()
   if (!ops) throw new Error('尚未开局')
+  const pack = packOfState(ops)
+  if (!pack) throw new Error('找不到当前对局所属的战役')
   const hud = pack.rules.hud?.(ops, pack.campaign)
   const raw = ops.over || abandoned ? pack.rules.score(ops, pack.campaign) : null
   const score = raw ? toScore(raw, pack) : null
@@ -132,21 +145,31 @@ function projectNow(abandoned = false): UiState {
 function newSeed(): number { return Math.floor(Math.random() * 1e9) }
 
 function save(): void {
-  if (!ops) return
-  const pack = currentPack()
+  if (!ops || abandonedSession) return
+  // 存档归属取自定义对局的状态，而不是标题页/回放区当前选中的战役；
+  // 否则读入别役回放或切换战役卡时，隐藏页面会把旧战局写进新战役的存档键。
+  const pack = packOfState(ops)
+  if (!pack) return
   try {
-    const payload = { v: 3, packId: pack.id, engine: pack.engine, difficulty: store.difficulty, seed: store.seed, state: ops, savedAt: Date.now() }
-    localStorage.setItem(SAVE_PREFIX + pack.id, JSON.stringify(payload))
+    const payload = createSavePayload(pack, ops, ops.pendingNode ? decisionDeadline : null)
+    localStorage.setItem(saveKey(pack.id), JSON.stringify(payload))
     refreshSaves()
   } catch { /* 存储不可用时静默 */ }
 }
 
 function refreshSaves(): void {
   const saved: string[] = []
+  const invalid: string[] = []
   for (const pack of PACKS) {
-    try { if (localStorage.getItem(SAVE_PREFIX + pack.id)) saved.push(pack.id) } catch { /* 忽略 */ }
+    try {
+      const raw = localStorage.getItem(saveKey(pack.id))
+      if (!raw) continue
+      saved.push(pack.id)
+      if (!parseSave(raw, pack).ok) invalid.push(pack.id)
+    } catch { /* 忽略 */ }
   }
   store.savedPacks = saved
+  store.invalidPacks = invalid
   store.hasSave = saved.length > 0
 }
 
@@ -156,12 +179,22 @@ function refreshSaves(): void {
  */
 function finish(abandoned = false): void {
   stop()
+  clearDecisionTimer()
+  decisionDeadline = null
+  abandonedSession = abandoned
   if (ops && !abandoned) {
     ops.over = true
     if (!ops.endingId) ops.endingId = 'stalemate'
   }
   store.ui = projectNow(abandoned)
   store.view = 'result'
+  if (abandoned) {
+    if (ops) { try { localStorage.removeItem(saveKey(ops.campaignId)) } catch { /* 忽略 */ } }
+    refreshSaves()
+  } else {
+    // 终局可能落在任意一天，不能依赖「每四日保存」；这里落盘最终状态。
+    save()
+  }
   const verdict = store.ui?.debrief?.verdict
   if (verdict === 'win') sfx.win()
   else sfx.lose()
@@ -185,58 +218,85 @@ function tickOnce(): void {
   if (ops.tick % 4 === 0) save()
   playReportSound()
   if (ops.over) { finish(); return }
-  if (result.pendingNode) { sfx.horn(); stop(); startDecisionTimer() }
+  if (result.pendingNode) {
+    sfx.horn()
+    store.orderOpen = false
+    store.orderPreset = null
+    stop()
+    startDecisionTimer()
+    save()
+  }
 }
 
 function clearDecisionTimer(): void {
   if (decisionTimer !== null) { window.clearInterval(decisionTimer); decisionTimer = null }
 }
 
-function startDecisionTimer(): void {
-  if (!store.ui) return
+function startDecisionTimer(deadlineAt?: number | null): void {
+  if (!store.ui || !ops?.pendingNode) return
   const seconds = packDifficulty().decisionSeconds
-  store.ui.decisionSeconds = seconds
+  decisionDeadline = typeof deadlineAt === 'number' && Number.isFinite(deadlineAt)
+    ? deadlineAt
+    : Date.now() + seconds * 1000
   clearDecisionTimer()
-  decisionTimer = window.setInterval(() => {
-    if (!store.ui) { clearDecisionTimer(); return }
-    store.ui.decisionSeconds -= 1
-    if (store.ui.decisionSeconds <= 0) {
-      clearDecisionTimer()
-      timeoutCurrent()
-      store.ui = projectNow()
-      save()
-      if (activeState()?.over) finish()
-      else start()
-    }
-  }, 1000)
+  const update = (): void => {
+    if (!store.ui || !ops?.pendingNode || decisionDeadline === null) { clearDecisionTimer(); return }
+    const left = Math.max(0, Math.ceil((decisionDeadline - Date.now()) / 1000))
+    store.ui.decisionSeconds = left
+    if (left > 0) return
+    clearDecisionTimer()
+    decisionDeadline = null
+    timeoutCurrent()
+    if (ops?.pendingNode) return
+    store.ui = projectNow()
+    save()
+    if (activeState()?.over) finish()
+    else start()
+  }
+  update()
+  // 到期即刻处理；标签页被后台节流后回到前台也会按绝对截止时刻补算。
+  if (ops?.pendingNode && decisionDeadline !== null) decisionTimer = window.setInterval(update, 250)
 }
 
 function timeoutCurrent(): void {
-  const pack = currentPack()
+  const pack = packOfState(ops) ?? currentPack()
   if (ops && ops.pendingNode) {
     timeoutOpsNode(ops, pack.campaign, pack.narrative, pack.rules)
   }
 }
 
 export function startGame(load = false, packId?: string): void {
+  stop()
+  clearDecisionTimer()
+  decisionDeadline = null
+  abandonedSession = false
   ops = null
   lastReportSeq = 0
+  store.orderOpen = false
+  store.orderPreset = null
+  store.saveError = ''
   if (packId) store.packId = packId
   const pack = currentPack()
   if (load) {
     try {
-      const raw = localStorage.getItem(SAVE_PREFIX + pack.id)
-      if (raw) {
-        const data = JSON.parse(raw) as { v: number; packId?: string; engine?: string; difficulty: DifficultyId; seed: number; state: unknown }
-        // 存档必须与当前战役包同源：否则别的战役的档会被硬转成当前状态，界面取不到城邑就停在空壳。
-        const samePack = (data.packId ?? pack.id) === pack.id && (data.engine ?? pack.engine) === pack.engine
-        if (data.v >= 2 && data.state && samePack) {
-          store.difficulty = data.difficulty ?? store.difficulty
-          store.seed = data.seed ?? newSeed()
-          ops = normalizeOpsTelemetry(data.state as OpsState)
-        }
+      const raw = localStorage.getItem(saveKey(pack.id))
+      const parsed = parseSave(raw, pack)
+      if (parsed.ok) {
+        ops = normalizeOpsTelemetry(parsed.payload.state)
+        store.difficulty = ops.difficulty
+        store.seed = ops.seed
+        decisionDeadline = ops.pendingNode ? parsed.payload.deadlineAt ?? null : null
+      } else {
+        // 损坏/旧引擎的存档不能静默开新局：原档保留，返回标题给出原因。
+        store.saveError = parsed.error === '没有可继续的存档' ? parsed.error : '这份存档无法读取（' + parsed.error + '）。原存档未被改动。'
+        refreshSaves()
+        return
       }
-    } catch { ops = null }
+    } catch {
+      ops = null
+      store.saveError = '读取存档失败，原存档未被改动。'
+      return
+    }
   }
   if (!ops) {
     store.seed = newSeed()
@@ -247,6 +307,11 @@ export function startGame(load = false, packId?: string): void {
   store.ui = projectNow()
   store.view = 'battle'
   if (activeState()?.over) finish()
+  else if (ops.pendingNode) {
+    // 旧档没有截止时刻时，用完整窗口重启并立即写回绝对截止时刻。
+    startDecisionTimer(decisionDeadline)
+    if (!ops.over) save()
+  }
   else start()
 }
 
@@ -283,27 +348,24 @@ export function step(): void {
   if (!store.ui || store.ui.pendingNode) return
   stop()
   tickOnce()
-  if (activeState()?.over) return
-  if (store.ui?.pendingNode) startDecisionTimer()
 }
 
 export function choose(optionId: string): void {
-  if (!store.ui?.pendingNode) return
+  if (!store.ui?.pendingNode || !ops?.pendingNode) return
+  const pack = packOfState(ops) ?? currentPack()
+  if (!resolveOpsNode(ops, pack.campaign, pack.narrative, pack.rules, ops.pendingNode, optionId)) return
   sfx.click()
   stop()
   clearDecisionTimer()
-  const pack = currentPack()
-  if (ops && ops.pendingNode) {
-    resolveOpsNode(ops, pack.campaign, pack.narrative, pack.rules, ops.pendingNode, optionId)
-  }
+  decisionDeadline = null
   store.ui = projectNow()
   save()
   if (activeState()?.over) finish()
   else start()
 }
 
-export function openOrder(): void { store.orderPreset = null; store.orderOpen = true }
-export function openOrderFor(task: Task, target: string): void { store.orderPreset = { task, target }; store.orderOpen = true }
+export function openOrder(): void { if (store.ui?.pendingNode) return; store.orderPreset = null; store.orderOpen = true }
+export function openOrderFor(task: Task, target: string): void { if (store.ui?.pendingNode) return; store.orderPreset = { task, target }; store.orderOpen = true }
 export function closeOrder(): void { store.orderOpen = false; store.orderPreset = null }
 
 export function orderPreview(draft: OrderDraft): string {
@@ -382,10 +444,12 @@ function buildReplayView(pack: ReturnType<typeof currentPack>, code: ReplayCode)
 export function enterReplay(): boolean {
   stop()
   clearDecisionTimer()
-  const pack = currentPack()
   if (!ops) return false
+  const pack = packOfState(ops)
+  if (!pack) return false
   try {
-    const view = buildReplayView(pack, makeReplayCode(pack.id, ops))
+    const abandoned = abandonedSession || store.ui?.debrief?.verdict === 'abandoned'
+    const view = buildReplayView(pack, makeReplayCode(pack.id, ops, abandoned))
     store.replay = { view, back: 'result' }
     store.view = 'replay'
     return true
@@ -395,13 +459,18 @@ export function enterReplay(): boolean {
 }
 
 export function closeReplay(): void {
-  const back = store.replay?.back ?? 'title'
+  const session = store.replay
+  const back = session?.back ?? 'title'
   store.replay = null
+  if (session?.restoreSelection) {
+    store.packId = session.restoreSelection.packId
+    store.difficulty = session.restoreSelection.difficulty
+  }
   if (store.view === 'replay') store.view = back
 }
 
 export function canReplay(): boolean {
-  return !!ops && (ops.replayLog?.length ?? 0) > 0
+  return !!ops && !ops.replayIncomplete && (ops.replayLog?.length ?? 0) > 0
 }
 
 export function replayCodeText(): string {
@@ -419,9 +488,10 @@ export function loadReplayCode(text: string): string | null {
   if (store.view === 'battle' || store.view === 'result') return '请先结束当前战局，再载入回放码'
   try {
     const view = buildReplayView(pack, parsed.code)
+    const restoreSelection = store.replay?.restoreSelection ?? { packId: store.packId, difficulty: store.difficulty }
     store.packId = pack.id
     store.difficulty = parsed.code.difficulty
-    store.replay = { view, back: 'title' }
+    store.replay = { view, back: 'title', restoreSelection }
     store.view = 'replay'
     store.replayImportOpen = false
     return null
@@ -440,7 +510,8 @@ export function closeReplayImport(): void { store.replayImportOpen = false }
 export function abandon(): void {
   if (!activeState()) { backToTitle(); return }
   if (!window.confirm('放弃当前战局？会先生成残局的战报。')) return
-  try { localStorage.removeItem(SAVE_PREFIX + currentPack().id) } catch { /* 忽略 */ }
+  const packId = activeState()?.campaignId ?? currentPack().id
+  try { localStorage.removeItem(saveKey(packId)) } catch { /* 忽略 */ }
   clearDecisionTimer()
   refreshSaves()
   finish(true)
@@ -448,7 +519,9 @@ export function abandon(): void {
 
 /** 结算页「丢弃本局并返回标题」 */
 export function discardAndExit(): void {
-  try { localStorage.removeItem(SAVE_PREFIX + currentPack().id) } catch { /* 忽略 */ }
+  try { localStorage.removeItem(saveKey(ops?.campaignId ?? currentPack().id)) } catch { /* 忽略 */ }
+  abandonedSession = false
+  decisionDeadline = null
   ops = null
   store.ui = null
   refreshSaves()
@@ -456,7 +529,11 @@ export function discardAndExit(): void {
 }
 
 export function newCampaign(): void {
-  try { localStorage.removeItem(SAVE_PREFIX + currentPack().id) } catch { /* 忽略 */ }
+  try { localStorage.removeItem(saveKey(ops?.campaignId ?? currentPack().id)) } catch { /* 忽略 */ }
+  stop()
+  clearDecisionTimer()
+  abandonedSession = false
+  decisionDeadline = null
   ops = null
   store.ui = null
   refreshSaves()

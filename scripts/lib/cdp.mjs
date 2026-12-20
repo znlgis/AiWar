@@ -17,8 +17,10 @@ const CANDIDATES = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
+  '/snap/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ].filter(Boolean)
 
@@ -70,7 +72,8 @@ export async function launchBrowser(options = {}) {
   // profile 放临时目录：留在仓库里会累积几百 MB，还容易被误提交
   const profile = await mkdtemp(join(tmpdir(), 'aiwar-cdp-'))
   const child = spawn(browser, [
-    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
+    '--no-first-run', '--no-default-browser-check',
     '--hide-scrollbars', '--remote-debugging-port=' + port,
     '--user-data-dir=' + profile, '--window-size=' + width + ',' + height,
     'about:blank',
@@ -136,6 +139,10 @@ export async function launchBrowser(options = {}) {
     })
   }
 
+  // Network 域不启用时浏览器不会发送 Network.requestWillBeSent，requests 恒为空，
+  // 所有「无站外请求」断言都会假绿。放在底座里，任何浏览器脚本都无法漏开。
+  await send('Network.enable')
+
   /** 在页面里求值；表达式抛错时返回 'EXC:...' 而不是让脚本崩掉 */
   async function ev(expression) {
     const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
@@ -181,5 +188,9 @@ export async function launchBrowser(options = {}) {
 
 /** 站外请求：同源预览之外的一切 http(s) 请求都算违规 */
 export function externalRequests(requests, allowedOrigin = 'http://127.0.0.1:4173') {
-  return [...new Set(requests.filter((url) => /^https?:/.test(url) && !url.startsWith(allowedOrigin)))]
+  const origin = new URL(allowedOrigin).origin
+  return [...new Set(requests.filter((url) => {
+    if (!/^https?:/.test(url)) return false
+    try { return new URL(url).origin !== origin } catch { return true }
+  }))]
 }

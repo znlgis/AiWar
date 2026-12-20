@@ -12,12 +12,19 @@ const diffs: { id: DifficultyId; name: string; label: string }[] = [
 ]
 const selected = computed(() => currentPack())
 const selectedSave = computed(() => hasSaveFor(store.packId))
+const selectedInvalid = computed(() => store.invalidPacks.includes(store.packId))
 function pick(id: string) {
   store.packId = id
+  store.saveError = ''
   checkSave()
 }
 function begin() {
   checkSave()
+  if (store.invalidPacks.includes(store.packId)) {
+    const proceed = window.confirm('这份存档无法读取，已原样保留。开始新战役会在首次保存时覆盖它，是否继续？')
+    if (!proceed) return
+  }
+  store.saveError = ''
   toBriefing()
 }
 function cont() {
@@ -49,7 +56,7 @@ function cont() {
           <span class="title serif">{{ pack.meta.title }}</span>
           <span class="sub">{{ pack.meta.subtitle }}</span>
           <span class="blurb">{{ pack.meta.blurb }}</span>
-          <span v-if="hasSaveFor(pack.id)" class="saved">有存档</span>
+          <span v-if="hasSaveFor(pack.id)" class="saved" :class="{ bad: store.invalidPacks.includes(pack.id) }">{{ store.invalidPacks.includes(pack.id) ? '存档异常' : '有存档' }}</span>
         </button>
       </section>
 
@@ -73,6 +80,8 @@ function cont() {
         <button class="btn ghost big" @click="toAbout">玩法与史料</button>
         <button class="btn ghost big" @click="openReplayImport">载入回放码</button>
       </div>
+      <p v-if="store.saveError" class="save-error" role="alert">{{ store.saveError }}</p>
+      <p v-else-if="selectedInvalid && selectedSave" class="save-warning">这份存档无法用当前版本读取；原档已保留，可继续尝试读取，或确认后另开新局。</p>
 
       <footer class="foot">
         <span>历史写意改编 · 地图与兵力经游戏化处理</span>
@@ -112,6 +121,10 @@ function cont() {
 .campaign .sub { font-size: 10.5px; color: var(--ink-3); }
 .campaign .blurb { font-size: 11px; color: var(--ink-2); line-height: 1.6; margin-top: 4px; }
 .campaign .saved { position: absolute; right: 8px; top: 8px; font-size: 10px; color: #3f6b46; border: 1px solid #9db8a2; border-radius: 3px; padding: 0 4px; }
+.campaign .saved.bad { color: #7d2a1f; border-color: #d8b8b0; }
+.save-error, .save-warning { margin: -8px 0 0; text-align: center; font-size: 12px; line-height: 1.7; }
+.save-error { color: #7d2a1f; }
+.save-warning { color: var(--ink-2); }
 .diff-card h2 { font-size: 14px; color: var(--ink-2); letter-spacing: 0.08em; }
 .diff-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
 .diff-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }

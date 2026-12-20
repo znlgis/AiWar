@@ -62,80 +62,85 @@ function buildDrafts(state: OpsState, campaign: OpsCampaign): LeadDraft[] {
   if (known.length === 0) return drafts
   const rng = makeRng(state.seed, state.tick)
   const pick = <T>(list: T[], domain: string, salt = 0): T | undefined => list[Math.floor(rng(domain, salt) * list.length)]
-  const army = pick(friendlyArmies(state), 'lead-army', 1)
   const armies = friendlyArmies(state)
+  const army = pick(armies, 'lead-army', 1)
   const enemies = enemyArmies(state, campaign)
   const tpl = campaign.intelText
   const fill = (template: string | undefined, params: Record<string, string>): string | null => {
     if (!template) return null
     return template.replace(/\{(\w+)\}/g, (_m, k: string) => params[k] ?? '')
   }
+  const truthy = (domain: string) => rng(domain) < RELIABILITY[state.difficulty]
+  const findingOf = (isTrue: boolean, actualBad: boolean, bad: string, good: string): string =>
+    (isTrue ? '核查属实：' : '核查不实：') + (actualBad ? bad : good)
+  const delayOf = (domain: string) => rng(domain) < 0.5 ? 1 : 2
+  const badMorale = (a: OpsArmyState) => a.morale < 46
+  const trueMorale = (a: OpsArmyState) => badMorale(a)
+    ? '该部军心确实不稳，宜休整或犒赏。'
+    : '该部士气尚稳，只是久战思归，不可久耗。'
+
+  // 线索的文本是一种主张，verdict 是主张是否属实，finding 是核验得到的实际状况。
+  // 先由「实际是否不利」与「这条消息是否可靠」决定主张方向，再统一选择模板，
+  // 避免把实际不利的措辞配上「不实」判决，或把不利传言判成属实后发放研判奖励。
 
   // 1. 后勤：点名一支我军的粮况，既可核查也不直接暴露未来。
   if (army) {
     const here = army.pos.kind === 'city' ? army.pos.city : army.pos.to
-    const low = army.foodDays < 10 || army.supply !== 'ok'
-    const truthy = rng('lead-truth-logi') < RELIABILITY[state.difficulty]
-    const text = low
-      ? '转运官报：' + army.name + '随军粮秣将尽，' + placeName(campaign, here) + '一线粮道或已吃紧。'
-      : '地方接济报：' + army.name + '粮道尚通，近期不至断炊，唯转运脚力渐疲。'
-    const customLogi = fill(low ? tpl?.logistics.confirmed : tpl?.logistics.false, { army: army.name, place: placeName(campaign, here) })
+    const actualBad = army.foodDays < 10 || army.supply !== 'ok'
+    const isTrue = truthy('lead-truth-logi')
+    const claimBad = actualBad === isTrue
+    const place = placeName(campaign, here)
+    const custom = fill(claimBad ? tpl?.logistics.confirmed : tpl?.logistics.false, { army: army.name, place })
     drafts.push({
       skill: 'logistics',
-      text: customLogi ?? text,
-      city: here,
-      place: placeName(campaign, here),
-      source: SKILL_SOURCE.logistics,
-      confidence: low ? 'mid' : 'low',
-      delay: rng('lead-delay-logi') < 0.5 ? 1 : 2,
-      verdict: truthy ? (low ? 'confirmed' : 'unclear') : (low ? 'false' : 'confirmed'),
-      finding: truthy
-        ? (low ? '核查属实：该部粮秣确已见底，转运不继。' : '核查属实：粮道尚通，但脚力已疲。')
-        : (low ? '核查不实：该部尚有存粮，原报有误。' : '核查有出入：粮道并非全通，请留意沿线警讯。'),
+      text: custom ?? (claimBad
+        ? '转运官报：' + army.name + '随军粮秣将尽，' + place + '一线粮道或已吃紧。'
+        : '地方接济报：' + army.name + '粮道尚通，近期不至断炊，唯转运脚力渐疲。'),
+      city: here, place, source: SKILL_SOURCE.logistics, confidence: 'low',
+      delay: delayOf('lead-delay-logi'), verdict: isTrue ? 'confirmed' : 'false',
+      finding: findingOf(isTrue, actualBad, '该部粮秣确已见底，转运不继。', '该部尚有存粮，粮道尚通，唯转运脚力渐疲。'),
     })
   }
 
-  // 2. 增援：据敌军占城守备或最近目击，提示某地可能增兵；不报精确人数。
+  // 2. 增援：据敌军守备或最近目击，提示某地可能增兵；不报精确人数。
   const enemySoldier = pick(enemies, 'lead-enemy', 2)
   const targetCity = enemySoldier?.pos.kind === 'city'
     ? enemySoldier.pos.city
     : (enemySoldier?.pos.kind === 'road' ? enemySoldier.pos.to : pick(known, 'lead-city', 3))
   if (targetCity) {
-    const garrison = state.cities[targetCity]?.garrison ?? 0
-    const truthy = rng('lead-truth-reinf') < RELIABILITY[state.difficulty]
-    const customReinf = fill(truthy ? tpl?.reinforce.confirmed : tpl?.reinforce.false, { place: placeName(campaign, targetCity) })
+    const target = state.cities[targetCity]
+    const actualStrong = !!target && campaign.enemyFactions.includes(target.owner) && target.garrison > 0
+    const isTrue = truthy('lead-truth-reinf')
+    const claimBad = actualStrong === isTrue
+    const place = placeName(campaign, targetCity)
+    const custom = fill(claimBad ? tpl?.reinforce.confirmed : tpl?.reinforce.false, { place })
     drafts.push({
       skill: 'reinforce',
-      text: customReinf ?? (truthy
-        ? '边地传报：' + placeName(campaign, targetCity) + '近日有敌军调动，似在增补守备，动向待核。'
-        : '边地传报：' + placeName(campaign, targetCity) + '守备空疏，敌军主力似已他调，可在两日内乘虚。'),
-      city: targetCity,
-      place: placeName(campaign, targetCity),
-      source: SKILL_SOURCE.reinforce,
-      confidence: 'mid',
-      delay: rng('lead-delay-reinf') < 0.5 ? 1 : 2,
-      verdict: truthy ? (garrison > 0 ? 'confirmed' : 'unclear') : (garrison > 0 ? 'false' : 'confirmed'),
-      finding: truthy ? '核查属实：该地确有敌军调动与守备。' : (garrison > 0 ? '核查不实：该地守备仍在，并未空虚。' : '核查属实：该地守备确实薄弱。'),
+      text: custom ?? (claimBad
+        ? '边地传报：' + place + '近日有敌军调动，似在增补守备，动向待核。'
+        : '边地传报：' + place + '守备空疏，敌军主力似已他调，可在两日内乘虚。'),
+      city: targetCity, place, source: SKILL_SOURCE.reinforce, confidence: 'mid',
+      delay: delayOf('lead-delay-reinf'), verdict: isTrue ? 'confirmed' : 'false',
+      finding: findingOf(isTrue, actualStrong, '该地确有敌军守备与调动迹象。', '该地守备确实薄弱，未见成建制敌军。'),
     })
   }
 
-  // 3. 天气：指向实际天气预报窗口，让行军与渡河有提前准备的空间。
+  // 3. 天气：核对当前实际天气，不把「晴日」的传言在核验后仍记作属实。
   if (known.length > 0) {
     const city = pick(known, 'lead-city', 4)!
-    const truthy = rng('lead-truth-weather') < RELIABILITY[state.difficulty]
-    const customWeather = fill(truthy ? tpl?.weather.confirmed : tpl?.weather.false, { place: placeName(campaign, city) })
+    const actualBad = state.weather !== 'clear'
+    const isTrue = truthy('lead-truth-weather')
+    const claimBad = actualBad === isTrue
+    const place = placeName(campaign, city)
+    const custom = fill(claimBad ? tpl?.weather.confirmed : tpl?.weather.false, { place })
     drafts.push({
       skill: 'weather',
-      text: customWeather ?? (truthy
-        ? '行商言：' + placeName(campaign, city) + '一带近日气压有变，道路或受天气所阻，宜早定行期。'
-        : '行商言：' + placeName(campaign, city) + '一带天时清朗，至少旬日内不会变天，大军可期速进。'),
-      city,
-      place: placeName(campaign, city),
-      source: SKILL_SOURCE.weather,
-      confidence: 'low',
-      delay: rng('lead-delay-weather') < 0.5 ? 1 : 2,
-      verdict: truthy ? 'confirmed' : 'false',
-      finding: truthy ? '核查属实：该地天色有变，行军或受阻。' : '核查不实：连日晴明，短期内无大碍。',
+      text: custom ?? (claimBad
+        ? '行商言：' + place + '一带气压有变，道路或受天气所阻，宜早定行期。'
+        : '行商言：' + place + '一带天时清朗，至少旬日内不会变天，大军可期速进。'),
+      city, place, source: SKILL_SOURCE.weather, confidence: 'low',
+      delay: delayOf('lead-delay-weather'), verdict: isTrue ? 'confirmed' : 'false',
+      finding: findingOf(isTrue, actualBad, '该地确有风雨，行军将受阻。', '该地天时暂稳，未见风雨阻路。'),
     })
   }
 
@@ -143,43 +148,40 @@ function buildDrafts(state: OpsState, campaign: OpsCampaign): LeadDraft[] {
   if (armies.length > 0) {
     const a = pick(armies, 'lead-army', 5)!
     const here = a.pos.kind === 'city' ? a.pos.city : a.pos.to
-    const low = a.morale < 46
-    const truthy = rng('lead-truth-morale') < RELIABILITY[state.difficulty]
-    const customMorale = fill(low ? tpl?.morale.confirmed : tpl?.morale.false, { army: a.name, place: placeName(campaign, here) })
+    const actualBad = badMorale(a)
+    const isTrue = truthy('lead-truth-morale')
+    const claimBad = actualBad === isTrue
+    const place = placeName(campaign, here)
+    const custom = fill(claimBad ? tpl?.morale.confirmed : tpl?.morale.false, { army: a.name, place })
     drafts.push({
       skill: 'morale',
-      text: customMorale ?? (truthy
-        ? (low ? '军前传言：' + a.name + '士气不振，士气有涣散之相，宜休整或犒赏。' : '军前传言：' + a.name + '士气尚稳，只是久战思归，不可久耗。')
-        : (low ? '军前传言：' + a.name + '斗志正盛，正可一战。' : '军前传言：' + a.name + '士气已堕，难以再战。')),
-      city: here,
-      place: placeName(campaign, here),
-      source: SKILL_SOURCE.morale,
-      confidence: 'low',
-      delay: rng('lead-delay-morale') < 0.5 ? 1 : 2,
-      verdict: truthy ? (low ? 'confirmed' : 'unclear') : (low ? 'false' : 'false'),
-      finding: truthy ? (low ? '核查属实：军心确实不稳。' : '核查属实：士气未散，但久战思归。') : (low ? '核查不实：该部斗志尚足。' : '核查不实：该部士气并未如传言低落。'),
+      text: custom ?? (claimBad
+        ? '军前传言：' + a.name + '士气不振，士气有涣散之相，宜休整或犒赏。'
+        : '军前传言：' + a.name + '斗志正盛，士气尚稳，只是久战思归。'),
+      city: here, place, source: SKILL_SOURCE.morale, confidence: 'low',
+      delay: delayOf('lead-delay-morale'), verdict: isTrue ? 'confirmed' : 'false',
+    finding: (isTrue ? '核查属实：' : '核查不实：') + trueMorale(a),
     })
   }
 
-  // 5. 敌军意图：取自敌军最近可见动向或所占城邑，提出可证伪的下一步推测。
+  // 5. 敌军意图：据其是否在途/有行军命令，提出可证伪的下一步判断。
   if (enemies.length > 0 && known.length > 0) {
     const e = pick(enemies, 'lead-enemy', 6)!
     const here = e.pos.kind === 'city' ? e.pos.city : e.pos.to
     if (here) {
-      const truthy = rng('lead-truth-intent') < RELIABILITY[state.difficulty]
-      const customIntent = fill(truthy ? tpl?.intent.confirmed : tpl?.intent.false, { place: placeName(campaign, here) })
+      const moving = e.pos.kind === 'road' || (!!e.order && e.order.task !== 'rest' && e.order.task !== 'hold')
+      const isTrue = truthy('lead-truth-intent')
+      const claimBad = moving === isTrue
+      const place = placeName(campaign, here)
+      const custom = fill(claimBad ? tpl?.intent.confirmed : tpl?.intent.false, { place })
       drafts.push({
         skill: 'intent',
-        text: customIntent ?? (truthy
-          ? '前哨报：' + placeName(campaign, here) + '方面敌军似将转进，前锋已作准备；目的地与时机尚未查明。'
-          : '前哨报：' + placeName(campaign, here) + '方面敌军按兵不动，短期不至移动，可放心调走守备。'),
-        city: here,
-        place: placeName(campaign, here),
-        source: SKILL_SOURCE.intent,
-        confidence: 'mid',
-        delay: rng('lead-delay-intent') < 0.5 ? 1 : 2,
-        verdict: truthy ? 'confirmed' : 'false',
-        finding: truthy ? '核查属实：敌军确有转进迹象，动向仍需盯梢。' : '核查不实：该地敌军并未他调，仍在附近。',
+        text: custom ?? (claimBad
+          ? '前哨报：' + place + '方面敌军似将转进，前锋已作准备；目的地与时机尚未查明。'
+          : '前哨报：' + place + '方面敌军按兵不动，短期不至移动，可放心调走守备。'),
+        city: here, place, source: SKILL_SOURCE.intent, confidence: 'mid',
+        delay: delayOf('lead-delay-intent'), verdict: isTrue ? 'confirmed' : 'false',
+        finding: findingOf(isTrue, moving, '敌军确有转进调动迹象，动向仍需盯梢。', '敌军仍在驻守整备，短期未见移动。'),
       })
     }
   }
@@ -194,7 +196,7 @@ export function visibleLeads(state: OpsState, campaign: OpsCampaign): IntelLeadV
     id: l.id, skill: l.skill, text: l.text, city: l.city, place: l.place, source: l.source,
     confidence: l.confidence, issuedTick: l.issuedTick, arriveTick: l.arriveTick, expiresTick: l.expiresTick,
     status: l.status,
-    ...(l.status === 'confirmed' || l.status === 'refuted' ? { finding: l.finding, verifiedTick: l.verifiedTick } : {}),
+    ...(l.status === 'confirmed' || l.status === 'refuted' || l.status === 'inconclusive' ? { finding: l.finding, verifiedTick: l.verifiedTick } : {}),
   }))
 }
 
@@ -218,14 +220,6 @@ export function intelLeadTick(state: OpsState, campaign: OpsCampaign): void {
   // 先发最贴近当下战局的一条：有粮况/士气问题优先，否则轮转主题
   const idx = (start + Math.floor(state.tick / cadence)) % drafts.length
   const draft = drafts[idx]
-  const bias = RELIABILITY[state.difficulty]
-  // 困难以上会增加误导：把部分本来“属实”的草稿改判为不实，保留可核验性
-  let verdict = draft.verdict
-  if (verdict === 'confirmed' && rng('lead-mislead') > bias + 0.08) {
-    verdict = 'false'
-  } else if (verdict === 'false' && rng('lead-mislead') > bias + 0.08) {
-    verdict = 'confirmed'
-  }
   const lead: IntelLead = {
     id: 'lead-' + state.tick + '-' + (leads.length + 1),
     skill: draft.skill,
@@ -238,7 +232,10 @@ export function intelLeadTick(state: OpsState, campaign: OpsCampaign): void {
     arriveTick: state.tick + draft.delay,
     expiresTick: state.tick + draft.delay + 5 + cadence,
     status: 'unverified',
-    verdict,
+    // 真伪、措辞与核验回执在 buildDrafts 里一次定好。这里不再二次翻转
+    // verdict：那会留下传闻与核验回执互相矛盾的问题，文字和判决打架。
+    // 难度对误报的影响已由 RELIABILITY（史实 88% → 地狱 48%）决定。
+    verdict: draft.verdict,
     finding: draft.finding,
   }
   leads.push(lead)
@@ -261,9 +258,12 @@ export function verifyIntelLeads(state: OpsState, narrative: OpsNarrative, city:
   const verified: IntelLead[] = []
   for (const lead of leads) {
     if (lead.status !== 'unverified' || lead.arriveTick > state.tick || lead.city !== city) continue
+    // expiresTick 当天仍可核验，过了这一天就先标过时；不能因为日末才扫过期而白拿奖励。
+    if (state.tick > lead.expiresTick) { lead.status = 'expired'; continue }
     const ok = lead.verdict === 'confirmed'
     const falseLead = lead.verdict === 'false'
-    lead.status = ok ? 'confirmed' : falseLead ? 'refuted' : 'expired'
+    // 核验过但无法证实/证伪，区别于「从未核验而自然过期」。
+    lead.status = ok ? 'confirmed' : falseLead ? 'refuted' : 'inconclusive'
     lead.verifiedTick = state.tick
     verified.push(lead)
     if (ok) {
@@ -273,7 +273,7 @@ export function verifyIntelLeads(state: OpsState, narrative: OpsNarrative, city:
     } else if (falseLead) {
       pushReport(state, 'scout', lead.place, '核验回执：' + (lead.finding ?? '原报不实。') + ' 已记下此误，勿再据传轻进。', 'high', 0, true)
     } else {
-      pushReport(state, 'scout', lead.place, '核验回执：' + (lead.finding ?? '实地难以确认。'), 'mid', 0, false)
+      pushReport(state, 'scout', lead.place, '核验回执：' + (lead.finding ?? '实地难以确认。') + ' 此报存疑，未计入研判。', 'mid', 0, false)
     }
     state.log.push(dayName(state, state.tick) + '：核验' + lead.place + '线索 → ' + lead.status)
     void narrative
@@ -282,8 +282,8 @@ export function verifyIntelLeads(state: OpsState, narrative: OpsNarrative, city:
 }
 
 /** 玩家可见的线索统计（按状态）。 */
-export function leadSummary(state: OpsState): { open: number; confirmed: number; refuted: number; expired: number } {
-  const out = { open: 0, confirmed: 0, refuted: 0, expired: 0 }
+export function leadSummary(state: OpsState): { open: number; confirmed: number; refuted: number; expired: number; inconclusive: number } {
+  const out = { open: 0, confirmed: 0, refuted: 0, expired: 0, inconclusive: 0 }
   for (const l of state.intelLeads ?? []) {
     if (l.arriveTick > state.tick) continue
     if (l.status === 'unverified') out.open++

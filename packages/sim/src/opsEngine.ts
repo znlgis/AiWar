@@ -815,8 +815,6 @@ export function advanceOpsDay(state: OpsState, campaign: OpsCampaign, narrative:
   if (state.over) return { pendingNode: null, over: true }
   if (state.pendingNode) return { pendingNode: state.pendingNode, over: false }
   state.tick += 1
-  // 侦察的收益只在“发出侦察的次日”生效一天，不能永久挂着一个加成
-  state.vars.scouting = 0
   if (state.tick - state.lastTokenTick >= 8) {
     state.lastTokenTick = state.tick
     state.tokens = clamp(state.tokens + 1, 0, 3)
@@ -826,6 +824,9 @@ export function advanceOpsDay(state: OpsState, campaign: OpsCampaign, narrative:
   rules.aiTick(state, campaign, narrative)
   moveArmies(state, campaign)
   intelTick(state, campaign, narrative)
+  // 侦察收益只供下一次 intelTick 使用一次。此处位于 intelTick 之后、
+  // logisticsTick/memo 写入之前：不能在日初清零，否则前一日发出的侦察次日永远读不到。
+  state.vars.scouting = 0
   detectBattles(state, campaign, narrative)
   battleTick(state, campaign, narrative, rules)
   siegeTick(state, campaign, narrative, rules)
@@ -854,7 +855,10 @@ export function resolveOpsNode(
   nodeId: string, optionId: string, opts: { timeout?: boolean; record?: boolean; evidence?: import('./opsTypes.js').EvidenceSnapshot } = {},
 ): boolean {
   const node = findDecisionNode(state, campaign, nodeId)
-  if (!node || state.resolvedNodes.includes(nodeId)) return false
+  // 只结算「此刻真正挂起」的节点，且只能选该节点声明过的选项。
+  // 否则外部回放或误调用可越过当前军议，甚至把任意字符串写成选项。
+  const choice = node?.options.find(o => o.id === optionId)
+  if (!node || state.pendingNode !== nodeId || state.resolvedNodes.includes(nodeId) || !choice) return false
   // 先冻结玩家此刻可见的证据，再让任何选择效果生效。
   // 逾时的军令牌与士气处罚在证据之后才落账，才是玩家定策/逾时当时看到的局势。
   const timeout = opts.timeout === true
@@ -871,7 +875,6 @@ export function resolveOpsNode(
   const salt = state.narrativeSalt++
   if (nodeId.startsWith('memo-')) applyMemo(state, campaign, nodeId, optionId)
   else rules.applyDecision(state, campaign, narrative, nodeId, optionId)
-  const choice = node.options.find(o => o.id === optionId)
   // 决策账本：战时只顾着记一句 log，战后没法复盘「这个选择在几天后反噬」
   recordChoice(state, {
     nodeId,
