@@ -307,5 +307,6 @@ export const huaihaiCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'huaihai-1948',
+  pacing: { extraDays: { hist: 6, normal: 10, hard: 14, hell: 18 }, memoEvery: 7 },
 }
 

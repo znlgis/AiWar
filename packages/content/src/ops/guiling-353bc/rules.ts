@@ -1,7 +1,7 @@
 import type {
   OpsArmyState, OpsBattle, OpsCityState, OpsNarrative, OpsRules, OpsScore, OpsState, OpsTask, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesOf, clamp, damageArmy, makeRng, shortestRoute } from '@aiwar/sim'
+import { armiesOf, clamp, damageArmy, makeRng, pacedDay, shortestRoute } from '@aiwar/sim'
 import {
   armyById as army, bump, dedupeLines as dedupe, endState as end, fatigueOf, hasNode as has, living,
   moraleOf, orderTo, saySoft, setOrder,
@@ -206,6 +206,7 @@ const rules: OpsRules = {
 
   triggerNode(state, campaign): string | null {
     const day = state.tick
+    const lateNode = pacedDay(state, campaign, 55)
     // 严格顺序 + 天数兜底：每个节点都要求前一个已决，漏了前置会导致节点乱序。
     if (!has(state, 'n1') && day >= 3) return 'n1'
     if (!has(state, 'n2') && has(state, 'n1') && day >= 8) return 'n2'
@@ -219,9 +220,8 @@ const rules: OpsRules = {
       const decisive = state.flags.weiArmyBroken === 1 || state.flags.weiHome === 1
       if (decisive && state.battles.length === 0) return 'n7'
       // 战事拖到五旬之后：即使没有分出胜负，也要给玩家一个战后处置的决断
-      if (day >= 55) return 'n7'
+      if (day >= lateNode) return 'n7'
     }
-    void campaign
     return null
   },
 
@@ -615,7 +615,7 @@ const rules: OpsRules = {
     const qiAlive = armiesOf(state, QI).filter(a => a.troops > 400)
     if (state.flags.daliangTaken === 1) { end(state, 'daliang'); return }
     if (state.flags.peace === 1 && has(state, 'n7')) { end(state, 'peace'); return }
-    if (has(state, 'n7') && (state.flags.weiArmyBroken === 1 || state.flags.weiHome === 1)) {
+    if (has(state, 'n7') && state.tick >= pacedDay(state, campaign, 30) && (state.flags.weiArmyBroken === 1 || state.flags.weiHome === 1)) {
       if (state.flags.ambushSuccess === 1 && state.flags.zhaofallen !== 1) end(state, 'grand')
       else if (state.flags.ambushSuccess === 1) end(state, 'bitter')
       else if (state.flags.weiArmyBroken === 1) end(state, 'bitter')
@@ -623,11 +623,11 @@ const rules: OpsRules = {
       else end(state, 'relief')
       return
     }
-    if (state.flags.takeCities === 1 && has(state, 'n7')) { end(state, 'conquest'); return }
+    if (state.flags.takeCities === 1 && has(state, 'n7') && state.tick >= pacedDay(state, campaign, 34)) { end(state, 'conquest'); return }
     if (qiAlive.length === 0) { end(state, 'rout'); return }
     if (state.flags.abandon === 1 && state.tick >= 20) { end(state, 'abandon'); return }
     if (has(state, 'n7') && state.flags.zhaofallen === 1) { end(state, 'bitter'); return }
-    if (state.tick >= MAX_TICKS) end(state, state.flags.zhaofallen === 1 ? 'stalemate' : 'long')
+    if (state.tick >= pacedDay(state, campaign, MAX_TICKS)) end(state, state.flags.zhaofallen === 1 ? 'stalemate' : 'long')
   },
 
   score(state, campaign): OpsScore {

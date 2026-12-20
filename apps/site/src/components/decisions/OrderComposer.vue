@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Task, OrderDraft } from '@aiwar/sim'
 import { store, submitOrder, orderPreview, closeOrder, currentPack } from '../../store/game'
 
@@ -10,6 +10,14 @@ const selectedArmies = ref<string[]>([])
 const task = ref<Task>('march')
 const target = ref('')
 const error = ref('')
+function applyPreset(): void {
+  const preset = store.orderPreset
+  if (!preset) return
+  task.value = preset.task
+  target.value = preset.target
+}
+applyPreset()
+watch(() => store.orderPreset, () => { applyPreset(); error.value = '' })
 
 // 军令只有一种形态：部队 → 任务 → 目标。
 // 旧引擎的「修饰（疾行/隐蔽/示弱/夜行/弃辎重）」与「外交遣使」随 legacy 一起下线：

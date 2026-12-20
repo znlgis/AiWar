@@ -1,5 +1,5 @@
 import type { OpsNarrative, OpsRules, OpsScore, OpsState, ScorePart } from '@aiwar/sim'
-import { armiesOf, addReport, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import { armiesOf, addReport, clamp, damageArmy, pacedDay, recordCity } from '@aiwar/sim'
 import {
   dedupeLines as dedupe, endState as end, fatigueOf, living as army, moraleOf, moveToward,
   orderAll, orderToMarch as orderTo, playerTroops, saySoft,
@@ -546,11 +546,11 @@ const rules: OpsRules = {
       return
     }
     // 守到江淮转运完成：城仍在唐手，江淮未失
-    if (state.tick >= 50 && city.owner === TANG && huaiHeld(state)) {
+    if (state.tick >= pacedDay(state, campaign, 50) && city.owner === TANG && huaiHeld(state)) {
       end(state, 'saved')
       return
     }
-    if (state.tick >= 88) end(state, city.owner === TANG ? 'saved' : 'stalemate')
+    if (state.tick >= pacedDay(state, campaign, 88)) end(state, city.owner === TANG ? 'saved' : 'stalemate')
     void campaign
   },
 

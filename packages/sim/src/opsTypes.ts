@@ -157,6 +157,20 @@ export interface OpsCampaign {
   balance: OpsBalance
   weather: { id: string; label: string }[]
   rulesId: string
+  /** 可选的阶段时长扩充：按难度增加的战役天数（在规则上限与关键节点兜底处生效） */
+  pacing?: OpsPacing
+  /** 可选的战役专属情报线索句式；缺省用通用句式 */
+  intelText?: OpsIntelText
+}
+
+/** 每个情报面两条不同说法的线索：属实与不实各用一条 */
+export type OpsIntelText = Record<IntelSkill, { confirmed: string; false: string }>
+
+export interface OpsPacing {
+  /** 各难度相对基础规则的额外天数（同时用于延后终局上限与部分阶段触发兜底） */
+  extraDays: Record<import('./types.js').DifficultyId, number>
+  /** 军前机宜短决策间隔（日）；未配置时不触发 */
+  memoEvery?: number
 }
 
 export interface OpsState {
@@ -196,6 +210,101 @@ export interface OpsState {
   reportSeq: number
   battleSeq: number
   narrativeSalt: number
+  /** 回放操作日志：只记录玩家动作与日推进，不参与任何判定 */
+  replayLog: ReplayAction[]
+  /** 关键定策前冻结的玩家可见证据，战后用于回看当时依据 */
+  evidenceLog: EvidenceSnapshot[]
+  /** 待核验的情报线索；每条有隐藏真值与核验方式，见 intel.ts */
+  intelLeads?: IntelLead[]
+  /** 已生成的军前机宜短决策（不写入 campaign.decisions，动态挂到 pendingNode） */
+  memoNodes?: Record<string, DecisionNodeDef>
+  /** 军前机宜生成时的情景（food/tired/pressured/calm），保证选项文案与效果一致 */
+  memoModes?: Record<string, string>
+  /** 下一个军前机宜的触发日；缺省按 campaign.pacing 初始化 */
+  nextMemoTick?: number
+}
+
+/** 情报线索的种类：指向不同决策面，而不是重复播报兵力 */
+export type IntelSkill = 'reinforce' | 'logistics' | 'weather' | 'morale' | 'intent'
+
+/** 线索的隐藏真值，仅核验回执与战后解密可揭示 */
+export type IntelVerdict = 'confirmed' | 'false' | 'unclear'
+
+/** 线索的玩家可见状态 */
+export type IntelLeadStatus = 'unverified' | 'confirmed' | 'refuted' | 'expired'
+
+export interface IntelLead {
+  id: string
+  skill: IntelSkill
+  /** 玩家可见的线索表述（不含隐藏真值或精确兵力） */
+  text: string
+  /** 可被侦察核验的城邑 id（通常为线索指向地） */
+  city: string
+  place: string
+  source: import('./types.js').SourceId
+  confidence: import('./types.js').Confidence
+  issuedTick: number
+  /** 送达日序（tick）；玩家只能在到达后看到 */
+  arriveTick: number
+  /** 过了这个 tick 仍未核验则过时 */
+  expiresTick: number
+  status: IntelLeadStatus
+  /** 隐藏真值：玩家界面只显示 status，不显示此字段 */
+  verdict: IntelVerdict
+  /** 核验后的简报（只有核验后才出现在玩家视图） */
+  finding?: string
+  verifiedTick?: number
+}
+
+/** 玩家可见线索：从不携带隐藏判决 verdict，只有显式核验后的 finding 才可公开 */
+export type IntelLeadView = Omit<IntelLead, 'verdict'>
+
+/** 回放日志的一条玩家动作。day 表示推进一日，其余对应当次原生入口调用。 */
+export type ReplayAction =
+  | { kind: 'day' }
+  | { kind: 'order'; task: OpsTask; armyIds: string[]; target?: string }
+  | { kind: 'choice'; nodeId: string; optionId: string }
+  | { kind: 'timeout' }
+
+/** 冻结在定策前的一支部队，仅保存玩家界面本来可见的定性信息 */
+export interface EvidenceArmy {
+  id: string
+  name: string
+  commander: string
+  troops: string
+  morale: string
+  food: string
+  supply: string
+  task: string
+  place: string
+}
+
+export interface EvidenceCity {
+  id: string
+  name: string
+  owner: string
+  ownerName: string
+  besieged: boolean
+}
+
+/** 定策时的玩家认知快照：不含任何敌军真实兵力、位置或隐藏状态 */
+export interface EvidenceSnapshot {
+  version: 1
+  nodeId: string
+  nodeTitle: string
+  prompt: string
+  /** 决策发生日序（1 起） */
+  tick: number
+  /** 采集时已推演到的 tick */
+  takenTick: number
+  weather: string
+  tokens: number
+  reports: import('./types.js').Report[]
+  traces: import('./types.js').Trace[]
+  armies: EvidenceArmy[]
+  cities: EvidenceCity[]
+  /** 到达时玩家可见的待核/已核线索，不含隐藏真值 */
+  intel?: IntelLeadView[]
 }
 
 export interface OpsHud {

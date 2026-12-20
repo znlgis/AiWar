@@ -86,7 +86,10 @@ export async function launchBrowser(options = {}) {
     for (let i = 0; i < 100; i++) {
       try {
         const list = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
-        const page = list.find((t) => t.type === 'page')
+        // 首次启动的 Edge 可能先弹欢迎/同步等内部页；必须选真实测试页，
+        // 否则输入都发到欢迎页，游戏循环看似卡死。优先选已导航到 http(s) 且非浏览器内部页。
+        const pages = list.filter((t) => t.type === 'page' && t.webSocketDebuggerUrl)
+        const page = pages.find((t) => /^https?:/.test(t.url || '')) ?? pages.find((t) => !/^(chrome|edge):/.test(t.url || '')) ?? pages[0]
         if (page && page.webSocketDebuggerUrl) return page.webSocketDebuggerUrl
       } catch { /* 浏览器还没起来，继续等 */ }
       await sleep(200)

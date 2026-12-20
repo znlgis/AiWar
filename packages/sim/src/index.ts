@@ -13,7 +13,8 @@ export type {
 export type {
   OpsArmyDef, OpsArmyState, OpsBalance, OpsBattle, OpsCampaign, OpsCampaignMeta, OpsCityDef,
   OpsCityState, OpsHud, OpsNarrative, OpsOrder, OpsRoadDef, OpsRules, OpsScore, OpsState,
-  OpsTask, OpsTerrain, OpsTroopType,
+  OpsIntelText, OpsPacing, OpsTask, OpsTerrain, OpsTroopType, ReplayAction, EvidenceArmy, EvidenceCity, EvidenceSnapshot,
+  IntelLead, IntelLeadStatus, IntelLeadView, IntelSkill, IntelVerdict,
 } from './opsTypes.js'
 
 // ---- 旧名字的别名：站点的军令面板仍按 Task / OrderDraft 取类型 ----
@@ -46,6 +47,16 @@ export {
   say, shortestRoute, siegeTick as siegeTickOps, timeoutOpsNode, totalTroops,
 } from './opsEngine.js'
 export { battleTick as battleTickOps } from './opsEngine.js'
+
+// ---- 情报证据档案与离线回放（只读推演，不参与判定） ----
+export { captureEvidence, evidenceFor, recordEvidence } from './evidence.js'
+export { compactReports, intelLeadTick, leadSummary, verifyIntelLeads, visibleLeads } from './intel.js'
+export { applyMemo, buildMemo, findDecisionNode, maybeQueueMemo, memoInterval, pacedDay, pacingOffset } from './opsPacing.js'
+export type { ReplayCode, ReplayFrame, ReplayResult } from './replay.js'
+export {
+  REPLAY_FORMAT, REPLAY_VERSION, MAX_REPLAY_ACTIONS, digestOpsState, makeReplayCode,
+  normalizeOpsTelemetry, parseReplayCode, replayOps, serializeReplay,
+} from './replay.js'
 
 // ---- 战役规则注册表（content 在模块加载时登记） ----
 export { getRules, listRuleIds, registerRules } from './gameRules.js'

@@ -47,7 +47,8 @@ describe('sidu campaign', () => {
     const { state } = run(3)
     expect(state.resolvedNodes.length).toBeGreaterThan(0)
     for (const id of state.resolvedNodes) {
-      expect(siduCampaign.decisions.some(d => d.id === id)).toBe(true)
+      // 军前机宜是引擎动态生成的短决策，其余仍必须是本役声明的节点。
+      expect(siduCampaign.decisions.some(d => d.id === id) || !!state.memoNodes?.[id]).toBe(true)
     }
   })
 })

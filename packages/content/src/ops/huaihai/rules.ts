@@ -1,7 +1,7 @@
 import type {
   OpsCampaign, OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, OpsBattle, ScorePart, OpsCityState, SourceId,
 } from '@aiwar/sim'
-import { armiesOf, addReport, shortestRoute, clamp, damageArmy } from '@aiwar/sim'
+import { armiesOf, addReport, shortestRoute, clamp, damageArmy, pacedDay } from '@aiwar/sim'
 import {
   armyById as army, dedupeLines as dedupe, distCity as dist, endState as end, gradeOf, moveToward as kitMoveToward,
   nameOf, once, playerTroops as kitPlayerTroops,
@@ -826,7 +826,7 @@ const rules: OpsRules = {
     if (stages >= 3) { end(state, 'full'); return }
     if (state.cities.bengbu.owner === 'pla' && state.cities.xuzhou.owner === 'pla') { end(state, 'south'); return }
     if (playerTroops(state) < 130000) { end(state, 'heavy'); return }
-    if (state.tick >= 66) end(state, stages >= 2 ? 'partial' : 'stall')
+    if (state.tick >= pacedDay(state, campaign, 66)) end(state, stages >= 2 ? 'partial' : 'stall')
   },
 
   score(state, campaign): OpsScore {

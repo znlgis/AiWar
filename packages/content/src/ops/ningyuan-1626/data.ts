@@ -219,4 +219,5 @@ export const ningyuanCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'ningyuan-1626',
+  pacing: { extraDays: { hist: 6, normal: 10, hard: 14, hell: 18 }, memoEvery: 7 },
 }

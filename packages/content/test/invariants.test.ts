@@ -21,7 +21,8 @@ function play(pack: (typeof OPS_PACKS)[number], seed: number, difficulty: 'hist'
   const state = createOpsState(pack.campaign, difficulty, seed)
   pack.rules.opening(state, pack.campaign, pack.narrative)
   const fired: string[] = []
-  for (let day = 0; day < 120; day++) {
+  // 节奏扩容后最高难度四渡赤水可到 126 日；160 是留有余量的新兜底。
+  for (let day = 0; day < 160; day++) {
     if (state.over) break
     const r = advanceOpsDay(state, pack.campaign, pack.narrative, pack.rules)
     if (r.pendingNode) {
@@ -38,7 +39,7 @@ describe('运行时结构不变量（十役）', () => {
   // 失败形态一：triggerNode 改条件时把分支写成永远为假（例如 day >= 99 而战役上限 90），
   //   内容还在、文案也写了，但玩家永远看不到它。
   // 失败形态二：某个 vars 条件永远不满足，结局判定进不去，玩家一直点「下一天」。
-  it('十役 320 局：声明过的节点全部触发得到，且每局都能在 120 日内终局', () => {
+  it('十役 320 局：声明过的节点全部触发得到，且每局都能在 160 日内终局', () => {
     const never: string[] = []
     const stuck: string[] = []
     const difficultList = ['hist', 'normal', 'hard', 'hell'] as const
@@ -56,7 +57,7 @@ describe('运行时结构不变量（十役）', () => {
       }
     }
     expect(never, '这些决策节点永远不触发：' + never.join(', ')).toEqual([])
-    expect(stuck, '这些局跑满 120 日仍未终局：' + stuck.slice(0, 5).join(', ')).toEqual([])
+    expect(stuck, '这些局跑满 160 日仍未终局：' + stuck.slice(0, 5).join(', ')).toEqual([])
   }, 200000)
 
   // ---- 4. 运行时数据自洽（与 integrity.test.ts 的静态检查互补）----

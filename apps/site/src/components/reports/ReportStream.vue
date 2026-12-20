@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { store } from '../../store/game'
+import { openOrderFor } from '../../store/game'
 
 const ui = computed(() => store.ui!)
 const filter = ref<'all' | 'important' | 'scout'>('all')
@@ -27,6 +28,14 @@ watch(() => ui.value.reports.length, async (next, prev) => {
 const sourceIcon: Record<string, string> = {
   scout: '候', border: '亭', deserter: '卒', merchant: '商', envoy: '使', court: '廷', counsel: '谋', note: '报',
 }
+const skillLabel: Record<string, string> = { reinforce: '增援', logistics: '粮道', weather: '天时', morale: '军心', intent: '动向' }
+const leadStatus: Record<string, string> = { unverified: '待核', confirmed: '已核实', refuted: '已查明不实', expired: '已过时' }
+const visibleLeads = computed(() => [...ui.value.intelLeads].filter(l => l.arriveTick <= ui.value.tick).sort((a, b) => b.arriveTick - a.arriveTick))
+function canVerify(city: string): boolean {
+  const c = ui.value.cities.find(x => x.id === city)
+  return !!c && c.known
+}
+function askVerify(city: string): void { openOrderFor('scout', city) }
 </script>
 
 <template>
@@ -40,6 +49,23 @@ const sourceIcon: Record<string, string> = {
         <button :class="{ on: filter === 'scout' }" :aria-pressed="filter === 'scout'" @click="filter = 'scout'">斥候</button>
       </div>
     </header>
+    <section v-if="visibleLeads.length" class="intel-box" aria-label="待核与已核情报线索">
+      <details>
+        <summary>研判线索 <b>{{ visibleLeads.filter(l => l.status === 'unverified').length }}</b> 待核 · {{ visibleLeads.length }} 条在案</summary>
+        <div class="intel-list">
+          <article v-for="l in visibleLeads" :key="l.id" class="lead" :data-status="l.status">
+            <div class="lead-meta"><span class="lead-kind">{{ skillLabel[l.skill] ?? '传闻' }}</span><span>{{ l.place }}</span><span>送达 第{{ l.arriveTick + 1 }}日</span><em>{{ leadStatus[l.status] }}</em></div>
+            <p>{{ l.text }}</p>
+            <small v-if="l.status === 'confirmed' || l.status === 'refuted'">{{ l.finding }}</small>
+            <div class="lead-foot">
+              <span v-if="l.status === 'unverified'">须于第{{ l.expiresTick + 1 }}日前核实</span>
+              <span v-else-if="l.status === 'expired'">线索已过时，仅供回看</span>
+              <button v-if="l.status === 'unverified' && canVerify(l.city)" type="button" class="lead-btn" @click="askVerify(l.city)">派兵侦察 {{ l.place }} 核验</button>
+            </div>
+          </article>
+        </div>
+      </details>
+    </section>
     <div ref="feed" class="feed scroll hide-scroll" role="log" aria-live="polite" aria-relevant="additions" aria-label="前线战报流">
       <article v-for="r in list" :key="r.id" class="report" :class="{ important: r.important }">
         <div class="meta">
@@ -70,6 +96,21 @@ const sourceIcon: Record<string, string> = {
 }
 .filters button.on { border-color: var(--line-2); color: var(--ink); background: var(--paper-2); }
 .feed { padding: 10px 12px 20px; flex: 1; }
+.intel-box { border-bottom: 1px solid var(--line); background: var(--paper-2); }
+.intel-box summary { min-height: 36px; display: flex; align-items: center; gap: 4px; padding: 7px 14px; font-size: 12px; color: var(--ink-2); cursor: pointer; }
+.intel-box summary b { color: var(--seal); }
+.intel-list { max-height: 196px; overflow-y: auto; padding: 0 12px 8px; display: flex; flex-direction: column; gap: 5px; }
+.lead { border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; background: #fffdf8; }
+.lead[data-status="confirmed"] { border-left: 3px solid #3f6b46; }
+.lead[data-status="refuted"] { border-left: 3px solid #8a3b3b; opacity: .78; }
+.lead[data-status="expired"] { opacity: .62; }
+.lead-meta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 10.5px; color: var(--ink-3); }
+.lead-kind { color: var(--ink-2); border: 1px solid var(--line-2); border-radius: 3px; padding: 0 4px; }
+.lead-meta em { margin-left: auto; font-style: normal; color: var(--ink-2); }
+.lead p { margin: 4px 0 3px; font-size: 12px; line-height: 1.65; color: #2a2c30; }
+.lead small { display: block; color: #3f6b46; font-size: 11px; line-height: 1.6; }
+.lead-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; font-size: 10.5px; color: var(--ink-3); }
+.lead-btn { min-height: 32px; border: 1px solid var(--ink-3); background: #fff; border-radius: 6px; padding: 4px 9px; font-size: 11px; color: var(--ink); }
 .report { border-bottom: 1px solid var(--line); padding: 10px 4px 12px; }
 .report.important .text { color: #7d2a1f; }
 .meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--ink-3); align-items: center; }

@@ -31,6 +31,7 @@ import { suiyangCampaign } from './ops/suiyang-757/data.js'
 import suiyangRules from './ops/suiyang-757/rules.js'
 import { SUIYANG_CORPUS } from './ops/suiyang-757/corpus.js'
 import { makeOpsNarrator, MODERN_CORPUS } from './ops/narrator.js'
+import { INTEL_TEXT } from './ops/intelCorpus.js'
 
 export interface TaskOption { id: string; label: string }
 
@@ -122,7 +123,8 @@ function opsPack(
     tasks: taskIds ? tasksFrom(taskIds) : COMMON_TASKS,
     unitsLabel,
     enemyLabel,
-    campaign,
+    // 十役各带一套年代化的待核线索句式；不复制规则对象，只在装配时附上文案。
+    campaign: INTEL_TEXT[campaign.meta.id] ? { ...campaign, intelText: INTEL_TEXT[campaign.meta.id] } : campaign,
     narrative,
     rules,
   }

@@ -3,6 +3,8 @@ import { FINGERPRINT_EXPECTED_ROWS, FINGERPRINT_LINES } from './__golden__/finge
 import { allRows } from './fingerprintCases.js'
 import { diffFirst } from './fingerprintRow.js'
 
+declare const process: { env: Record<string, string | undefined> }
+
 /**
  * 行为指纹：十役 × 四档难度 × 八 seed = 320 局，逐局记下结局与全部战报。
  *
@@ -17,6 +19,12 @@ describe('行为指纹（十战 × 四档 × 八 seed）', () => {
   it('每一局的结局与战报都与 golden 逐字一致', () => {
     const actual = allRows()
     expect(actual.length, '指纹行数应恒为 ' + FINGERPRINT_EXPECTED_ROWS).toBe(FINGERPRINT_EXPECTED_ROWS)
+    // 经确认的节奏/情报调整后，用 UPDATE_GOLDEN=1 显式重录；默认仍严格比对。
+    if (typeof process !== 'undefined' && process.env?.UPDATE_GOLDEN === '1') {
+      // 测试运行器只打印，不直接写文件；由维护脚本落盘并人工核对差异。
+      console.log('GOLDEN_BEGIN' + JSON.stringify(actual) + 'GOLDEN_END')
+      return
+    }
     if (actual.join('\n') !== FINGERPRINT_LINES.join('\n')) {
       throw new Error('行为指纹变了：\n' + diffFirst(FINGERPRINT_LINES, actual))
     }

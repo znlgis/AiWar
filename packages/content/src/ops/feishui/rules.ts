@@ -1,5 +1,5 @@
 import type { OpsRules, OpsScore, ScorePart } from '@aiwar/sim'
-import { addReport, armiesOf, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import { addReport, armiesOf, clamp, damageArmy, pacedDay, recordCity } from '@aiwar/sim'
 import {
   armyById as army, atCity, bump as bumpKit, dedupeLines as dedupe, distCity as dist,
   endState as end, fatigueOf, holdAll, moraleOf, moveToward, orderAll, orderToMarch as orderTo,
@@ -541,9 +541,9 @@ const rules: OpsRules = {
     const qinFront = state.armies['qin-front']
     const qinBroken = (!qinMain || qinMain.removed) && (!qinFront || qinFront.removed)
     if (qinBroken) { end(state, 'crushed'); return }
-    if (state.vars.qinCollapse && state.tick >= 30) { end(state, 'victory'); return }
+    if (state.vars.qinCollapse && state.tick >= pacedDay(state, campaign, 30)) { end(state, 'victory'); return }
     if (playerTroops(state) < 20000) { end(state, 'rout'); return }
-    if (state.tick >= 60) end(state, state.vars.qinCollapse ? 'won' : 'stalemate')
+    if (state.tick >= pacedDay(state, campaign, 60)) end(state, state.vars.qinCollapse ? 'won' : 'stalemate')
     void campaign
   },
 

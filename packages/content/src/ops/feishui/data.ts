@@ -296,4 +296,5 @@ export const feishuiCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'feishui-383',
+  pacing: { extraDays: { hist: 6, normal: 10, hard: 14, hell: 18 }, memoEvery: 7 },
 }

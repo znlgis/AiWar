@@ -1,7 +1,7 @@
 import type {
-  OpsArmyState, OpsNarrative, OpsRules, OpsScore, OpsState, ScorePart, SourceId,
+  OpsArmyState, OpsCampaign, OpsNarrative, OpsRules, OpsScore, OpsState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesOf, addReport, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import { armiesOf, addReport, clamp, damageArmy, pacedDay, recordCity } from '@aiwar/sim'
 import {
   armyById as army, bump, dedupeLines as dedupe, endState as end, fatigueOf, holdAll, moraleOf,
   moveToward, numVar as v, orderToMarch as orderTo, saySoft, troopsOf,
@@ -478,7 +478,7 @@ const rules: OpsRules = {
     const ning = state.cities.ningyuan
     if (ning.owner !== 'ming') { end(state, 'fall'); return }
     if (troopsOf(state, 'ming') < 6000) { end(state, 'rout'); return }
-    const pending = pendingEnding(state)
+    const pending = pendingEnding(state, campaign)
     if (!pending) return
     // 终局前必须把 d7 问完：善后节点的意义就在「仗打完了再做决断」。
     if (!state.resolvedNodes.includes('d7')) {
@@ -592,7 +592,7 @@ const rules: OpsRules = {
   },
 }
 
-function pendingEnding(state: OpsState): string | null {
+function pendingEnding(state: OpsState, campaign: OpsCampaign): string | null {
   const cause = state.vars.retreatCause ?? 0
   const lossRatio = (state.casualties.houjin ?? 0) / HOUJIN_TOTAL
   if (cause === 1) {
@@ -601,7 +601,7 @@ function pendingEnding(state: OpsState): string | null {
     return 'victory'
   }
   if (cause === 2) return (state.vars.juehuaLost ?? 0) === 1 ? 'hold' : 'stalemate'
-  if (state.tick >= 46) return (state.vars.juehuaLost ?? 0) === 1 ? 'hold' : 'stalemate'
+  if (state.tick >= pacedDay(state, campaign, 46)) return (state.vars.juehuaLost ?? 0) === 1 ? 'hold' : 'stalemate'
   return null
 }
 

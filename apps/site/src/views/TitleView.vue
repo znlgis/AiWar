@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { store, PACKS, currentPack, startGame, toBriefing, toAbout, checkSave, hasSaveFor } from '../store/game'
+import { store, PACKS, currentPack, startGame, toBriefing, toAbout, checkSave, hasSaveFor, openReplayImport } from '../store/game'
 import type { DifficultyId } from '@aiwar/sim'
 import heroArt from '../assets/art/title-hero.jpg'
 
@@ -71,6 +71,7 @@ function cont() {
         <button class="btn primary big" @click="begin">开始战役</button>
         <button v-if="selectedSave" class="btn big" @click="cont">继续本战役</button>
         <button class="btn ghost big" @click="toAbout">玩法与史料</button>
+        <button class="btn ghost big" @click="openReplayImport">载入回放码</button>
       </div>
 
       <footer class="foot">

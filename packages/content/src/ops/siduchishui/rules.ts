@@ -2,7 +2,7 @@ import type {
   OpsCampaign, OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, OpsCityState, OpsBattle,
   OpsTask, Confidence, SourceId, ScorePart,
 } from '@aiwar/sim'
-import { armiesOf, addReport, shortestRoute, damageArmy, clamp } from '@aiwar/sim'
+import { armiesOf, addReport, shortestRoute, damageArmy, clamp, pacedDay } from '@aiwar/sim'
 import {
   armyById as army, dedupeLines as dedupe, distCity as distance, endState as end, fillTemplate,
   moveToward, nameOf, playerTroops as playerTotal, setOrder,
@@ -711,7 +711,7 @@ const rules: OpsRules = {
     if (total <= initial * 0.25) { end(state, 'wiped'); return }
     if ((state.vars.ring ?? 0) >= 100) { end(state, 'encircled'); return }
     if (state.flags.crossed === 1) { end(state, 'crossing'); return }
-    if (state.tick >= 110) { end(state, state.flags.crossStart ? 'halfway' : 'timeout') }
+    if (state.tick >= pacedDay(state, campaign, 110)) { end(state, state.flags.crossStart ? 'halfway' : 'timeout') }
   },
 
   score(state, campaign): OpsScore {

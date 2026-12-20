@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { store, newCampaign, toTitle, toAbout, currentPack, discardAndExit } from '../store/game'
+import { store, newCampaign, toTitle, toAbout, currentPack, discardAndExit, enterReplay, canReplay } from '../store/game'
 import { debriefToText } from '@aiwar/sim'
 import GradeSeal from '../components/common/GradeSeal.vue'
 
@@ -10,6 +10,11 @@ const debrief = computed(() => ui.value.debrief)
 const pack = computed(() => currentPack())
 const filter = ref<'all' | 'key'>('key')
 const copied = ref('')
+const replayFailed = ref(false)
+function openReplay(): void {
+  replayFailed.value = false
+  if (!enterReplay()) replayFailed.value = true
+}
 
 // 编年表：默认只看决策与战斗，切「全部」才把城邑易手与杂项都列出来
 const chronicle = computed(() => {
@@ -163,11 +168,14 @@ async function copyText(): Promise<void> {
       </section>
 
       <div class="actions">
+        <button v-if="canReplay()" class="btn big" @click="openReplay">回看本局</button>
         <button v-if="debrief?.verdict === 'abandoned'" class="btn ghost" @click="discardAndExit">丢弃本局</button>
         <button class="btn ghost" @click="toAbout">玩法与史料</button>
         <button class="btn" @click="toTitle">返回标题</button>
         <button class="btn primary big" @click="newCampaign">再战一局</button>
       </div>
+      <p v-if="!canReplay()" class="replay-old">这份存档来自旧版本，没有操作记录，暂不能逐日回放；仍可查看上方战报。</p>
+      <p v-if="replayFailed" class="replay-old" role="alert">回放启动失败：当前规则无法重演这份记录。</p>
     </div>
   </main>
 </template>
@@ -238,6 +246,7 @@ li[data-kind="battle"] .text { font-weight: 600; }
 .disclaimer { font-size: 11.5px; color: var(--ink-3); border-top: 1px solid var(--line); padding-top: 10px; margin-top: 12px; line-height: 1.8; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .btn.big { padding: 12px 30px; font-size: 15px; }
+.replay-old { font-size: 11.5px; color: var(--ink-3); text-align: right; margin: 0; }
 @media (max-width: 680px) {
   .part { grid-template-columns: 76px 1fr 56px; }
   .part .note { display: none; }

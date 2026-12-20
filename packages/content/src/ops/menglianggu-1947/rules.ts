@@ -1,7 +1,7 @@
 import type {
   OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesOf, addReport, clamp, damageArmy, recordCity } from '@aiwar/sim'
+import { armiesOf, addReport, clamp, damageArmy, pacedDay, recordCity } from '@aiwar/sim'
 import {
   armyById as army, bump as kitBump, dedupeLines as dedupe, endState as end, endingOf, fatigueOf,
   gradeOf, holdAll, moraleOf, moveToward, orderToMarch as orderTo, saySoft,
@@ -570,19 +570,19 @@ const rules: OpsRules = {
     if (!t || t.removed) {
       // 74 师被解决的那一天不等于战役结束：战后还有一个 d7 要决（转移 / 追击 / 收容）。
       // 先等 d7 落地再结算，避免「打赢了却少一个决策」；最多等 30 日兜底。
-      if (!state.resolvedNodes.includes('d7') && state.tick < 30) return
+      if (!state.resolvedNodes.includes('d7') && state.tick < pacedDay(state, campaign, 30)) return
       void campaign
       end(state, 'annihilated')
       return
     }
     if (state.vars.breakout === 1) { end(state, 'breakout'); return }
     const ratio = t.troops / Math.max(1, t.initialTroops)
-    if (state.vars.reliefArrived === 1 && state.tick >= 24) {
+    if (state.vars.reliefArrived === 1 && state.tick >= pacedDay(state, campaign, 24)) {
       end(state, ratio < 0.4 ? 'partial' : 'relief')
       return
     }
     if (playerTroops(state) < 60000) { end(state, 'relief'); return }
-    if (state.tick >= 60) { end(state, ratio < 0.45 ? 'partial' : 'stalemate'); return }
+    if (state.tick >= pacedDay(state, campaign, 60)) { end(state, ratio < 0.45 ? 'partial' : 'stalemate'); return }
     void campaign
   },
 

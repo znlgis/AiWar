@@ -1,9 +1,10 @@
-import type { DifficultyId, FactionId, Score, Report } from '@aiwar/sim'
+import type { DifficultyId, EvidenceSnapshot, FactionId, Score, Report, IntelLeadView } from '@aiwar/sim'
+import { compactReports, visibleLeads } from '@aiwar/sim'
 import type { Debrief, OpsCampaign, OpsHud, OpsRules, OpsState } from '@aiwar/sim'
 import { roundedPolygonPath, voronoiCells } from './mapGeometry.js'
 import { closedAreaPath, pointAlong, ridgeHatch, smoothLinePath } from './terrain.js'
 
-export type ViewName = 'title' | 'briefing' | 'battle' | 'result' | 'about'
+export type ViewName = 'title' | 'briefing' | 'battle' | 'result' | 'about' | 'replay'
 
 export interface UiArmy {
   id: string; name: string; commander: string; task: string; target: string
@@ -53,6 +54,10 @@ export interface UiState {
   score: Score | null
   /** 结算页的战报与战役分析；对局进行中为 null */
   debrief: Debrief | null
+  /** 当前待决节点的玩家认知快照；仅由 captureEvidence 读取当时可见信息 */
+  evidence: EvidenceSnapshot | null
+  /** 已送达且不含隐藏判决的情报线索 */
+  intelLeads: IntelLeadView[]
   pressureText: string
   objectiveText: string
   /** 以下字段供界面按战役取色与称呼，避免在视图里写死齐/魏 */
@@ -169,8 +174,7 @@ function makeTerrain(defs: import('@aiwar/sim').MapTerrain[] | undefined): UiTer
 }
 
 function makeReports(state: { reports: Report[]; tick: number }, names: Record<string, string> = SOURCE_NAMES_ANCIENT): UiReport[] {
-  return state.reports
-    .filter(r => r.arriveTick <= state.tick)
+  return compactReports(state.reports, state.tick)
     .slice(-50)
     .reverse()
     .map(r => ({ ...r, sourceName: names[r.source] ?? '军报', confidenceText: CONFIDENCE_NAMES[r.confidence] ?? '' }))
@@ -179,7 +183,7 @@ function makeReports(state: { reports: Report[]; tick: number }, names: Record<s
 // ---- 通用战役投影 ----
 export function projectOps(
   state: OpsState, campaign: OpsCampaign, hud?: OpsHud, score?: Score | null, sides?: UiSides,
-  debrief: Debrief | null = null,
+  debrief: Debrief | null = null, evidence: EvidenceSnapshot | null = null,
 ): UiState {
   const colorOf = (f: FactionId) => campaign.factions[f]?.color ?? '#666'
   const cityPos = (id?: string) => {
@@ -234,7 +238,8 @@ export function projectOps(
       }
     })
   const nodeId = state.pendingNode
-  const node = nodeId ? campaign.decisions.find(d => d.id === nodeId) : undefined
+  // 军前机宜是运行时动态节点，不属于战役静态 decisions；决策弹窗同样需要它的标题、问题与选项。
+  const node = nodeId ? (campaign.decisions.find(d => d.id === nodeId) ?? state.memoNodes?.[nodeId]) : undefined
   const enemyFaction = campaign.enemyFactions[0] ?? ''
   const ownCities = Object.values(state.cities).filter(c => c.owner === state.playerFaction)
   // 只有战役本身给玩家设了首都，才谈得上「首都被占」（如淮海，玩家方没有 capital 城）
@@ -269,6 +274,8 @@ export function projectOps(
     over: state.over,
     score: score ?? null,
     debrief,
+    evidence,
+    intelLeads: visibleLeads(state, campaign),
     pressureText: hud?.pressureText ?? '',
     objectiveText: hud?.objectiveText ?? '',
     playerFaction: state.playerFaction,

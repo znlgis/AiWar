@@ -20,6 +20,7 @@
     "smoke:render": "node scripts/smoke-render.mjs",
     "smoke:offline": "node scripts/smoke-offline.mjs",
     "shot": "node scripts/shoot.mjs",
+    "check:replay": "node scripts/check-replay.mjs",
     "shot:result": "node scripts/shoot-result.mjs",
     "shot:campaign": "node scripts/check-campaign.mjs",
     "check:ui": "node scripts/check-ui.mjs",

@@ -288,4 +288,5 @@ export const chibiCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'chibi-208',
+  pacing: { extraDays: { hist: 8, normal: 12, hard: 16, hell: 20 }, memoEvery: 6 },
 }

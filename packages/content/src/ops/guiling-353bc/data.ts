@@ -290,4 +290,5 @@ export const guilingCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'guiling-353bc',
+  pacing: { extraDays: { hist: 6, normal: 10, hard: 13, hell: 16 }, memoEvery: 7 },
 }

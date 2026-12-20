@@ -292,4 +292,5 @@ export const siduCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'siduchishui-1935',
+  pacing: { extraDays: { hist: 4, normal: 8, hard: 12, hell: 16 }, memoEvery: 9 },
 }

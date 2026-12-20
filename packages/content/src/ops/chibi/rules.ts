@@ -1,7 +1,7 @@
 import type {
   OpsCampaign, OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesOf, addReport, clamp, damageArmy } from '@aiwar/sim'
+import { armiesOf, addReport, clamp, damageArmy, pacedDay } from '@aiwar/sim'
 import {
   armyById as army, atCity as at, dedupeLines as dedupe, distCity as dist, endState as end, endingOf, gradeOf, holdAt, moveToward, saySoft,
 } from '../kit.js'
@@ -647,9 +647,9 @@ const rules: OpsRules = {
     const caoNavy = state.armies['cao-navy']
     const caoBroken = (!caoMain || caoMain.removed || caoMain.troops < 30000) && (!caoNavy || caoNavy.removed || caoNavy.troops < 20000)
     if (caoBroken) { end(state, 'great'); return }
-    if ((state.vars.caoBurn || state.vars.caoBurnLate) && state.tick >= 26) { end(state, 'victory'); return }
+    if ((state.vars.caoBurn || state.vars.caoBurnLate) && state.tick >= pacedDay(state, campaign, 26)) { end(state, 'victory'); return }
     if (alliedTroops(state) < 15000) { end(state, 'rout'); return }
-    if (state.tick >= 60) end(state, (state.vars.caoBurn || state.vars.caoBurnLate) ? 'victory' : 'stalemate')
+    if (state.tick >= pacedDay(state, campaign, 60)) end(state, (state.vars.caoBurn || state.vars.caoBurnLate) ? 'victory' : 'stalemate')
   },
 
   score(state, campaign): OpsScore {

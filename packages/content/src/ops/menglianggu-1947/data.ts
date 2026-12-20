@@ -231,4 +231,5 @@ export const mengliangguCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'menglianggu-1947',
+  pacing: { extraDays: { hist: 6, normal: 10, hard: 14, hell: 18 }, memoEvery: 6 },
 }

@@ -1,8 +1,9 @@
 import { reactive } from 'vue'
-import type { DifficultyId, FactionId, OpsOrderDraft, OpsState, OpsScore, OrderDraft, Score, Task } from '@aiwar/sim'
+import type { DifficultyId, FactionId, OpsOrderDraft, OpsState, OpsScore, OrderDraft, ReplayCode, ReplayFrame, Score, Task } from '@aiwar/sim'
 import {
-  advanceOpsDay, canIssueOpsOrder, createOpsState, issueOpsOrder, resolveOpsNode,
-  timeoutOpsNode, debriefForOps,
+  advanceOpsDay, canIssueOpsOrder, captureEvidence, createOpsState, issueOpsOrder,
+  makeReplayCode, normalizeOpsTelemetry, parseReplayCode, replayOps, resolveOpsNode,
+  serializeReplay, timeoutOpsNode, debriefForOps,
 } from '@aiwar/sim'
 import { PACKS, getPack } from '@aiwar/content'
 import { projectOps, type UiState, type ViewName } from './project'
@@ -21,7 +22,50 @@ export const store = reactive({
   orderOpen: false,
   hasSave: false,
   savedPacks: [] as string[],
+  /** 只读回放会话；不写入对局存档，也不驱动正常推演计时器 */
+  replay: null as ReplaySession | null,
+  replayImportOpen: false,
+  /** 军令面板预选：由待核线索的“去核验”按钮设置，仍由玩家选部队后发令 */
+  orderPreset: null as { task: Task; target: string } | null,
 })
+
+export interface ReplayViewState {
+  code: ReplayCode
+  frames: ReplayFrame[]
+  /** 每个动作帧对应的当时玩家可见投影（不含真值） */
+  known: UiState[]
+  /** 每个动作帧的全知资料（仅“战后解密”显式开启后展示） */
+  truth: ReplayTruth[]
+  digest: string
+  score: Score | null
+  /** 导入的回放码最终摘要与当前规则重算不一致时，仍保留可读说明 */
+  mismatch?: string
+}
+
+export interface ReplayTruthArmy {
+  id: string
+  name: string
+  faction: string
+  factionName: string
+  commander: string
+  troops: number
+  morale: number
+  foodDays: number
+  place: string
+  removed: boolean
+  task: string
+}
+
+export interface ReplayTruth {
+  armies: ReplayTruthArmy[]
+  reports: OpsState['reports']
+  tick: number
+}
+
+export interface ReplaySession {
+  view: ReplayViewState
+  back: 'result' | 'title'
+}
 
 export function currentPack() {
   return getPack(store.packId)
@@ -77,7 +121,8 @@ function projectNow(abandoned = false): UiState {
       enemyLabel: pack.enemyLabel,
     })
     : null
-  const ui = projectOps(ops, pack.campaign, hud, score, { player: pack.unitsLabel, enemy: pack.enemyLabel }, debrief)
+  const evidence = ops.pendingNode ? captureEvidence(ops, pack.campaign, ops.pendingNode) : null
+  const ui = projectOps(ops, pack.campaign, hud, score, { player: pack.unitsLabel, enemy: pack.enemyLabel }, debrief, evidence)
   ui.paused = store.ui ? store.ui.paused : true
   ui.speed = store.ui ? store.ui.speed : 1
   ui.decisionSeconds = store.ui?.decisionSeconds ?? 0
@@ -188,7 +233,7 @@ export function startGame(load = false, packId?: string): void {
         if (data.v >= 2 && data.state && samePack) {
           store.difficulty = data.difficulty ?? store.difficulty
           store.seed = data.seed ?? newSeed()
-          ops = data.state as OpsState
+          ops = normalizeOpsTelemetry(data.state as OpsState)
         }
       }
     } catch { ops = null }
@@ -197,6 +242,7 @@ export function startGame(load = false, packId?: string): void {
     store.seed = newSeed()
     ops = createOpsState(pack.campaign, store.difficulty, store.seed)
     pack.rules.opening(ops, pack.campaign, pack.narrative)
+    normalizeOpsTelemetry(ops)
   }
   store.ui = projectNow()
   store.view = 'battle'
@@ -256,8 +302,9 @@ export function choose(optionId: string): void {
   else start()
 }
 
-export function openOrder(): void { store.orderOpen = true }
-export function closeOrder(): void { store.orderOpen = false }
+export function openOrder(): void { store.orderPreset = null; store.orderOpen = true }
+export function openOrderFor(task: Task, target: string): void { store.orderPreset = { task, target }; store.orderOpen = true }
+export function closeOrder(): void { store.orderOpen = false; store.orderPreset = null }
 
 export function orderPreview(draft: OrderDraft): string {
   const pack = currentPack()
@@ -284,7 +331,107 @@ export function backToTitle(): void {
   clearDecisionTimer()
   store.view = 'title'
   store.orderOpen = false
+  closeReplay()
 }
+
+/** 回放帧只用于展示：分数只取终局帧，其余时刻仍显示过程事实。 */
+function replayFrames(pack: ReturnType<typeof currentPack>, frames: ReplayFrame[]): UiState[] {
+  return frames.map((frame) => {
+    const finalScore = frame.state.over ? pack.rules.score(frame.state, pack.campaign) : null
+    const score = finalScore ? toScore(finalScore, pack) : null
+    const hud = pack.rules.hud?.(frame.state, pack.campaign)
+    const debrief = score ? debriefForOps(frame.state, pack.campaign, finalScore!, {
+      playerLabel: pack.unitsLabel, enemyLabel: pack.enemyLabel,
+    }) : null
+    // 默认视图走正常玩家投影：报告按送达过滤，地图只含已知城邑与最后出现位置。
+    return projectOps(frame.state, pack.campaign, hud, score, { player: pack.unitsLabel, enemy: pack.enemyLabel }, debrief)
+  })
+}
+
+/** 显式解密视图：只读，仅在结算后/回放中勾选“战后解密”使用。 */
+function replayTruth(pack: ReturnType<typeof currentPack>, frames: ReplayFrame[]): ReplayTruth[] {
+  return frames.map((frame) => ({
+    tick: frame.state.tick,
+    reports: frame.state.reports.map(r => ({ ...r })),
+    armies: frame.state.armyOrder.map(id => frame.state.armies[id]).filter((a): a is NonNullable<typeof a> => !!a).map(a => {
+      const pos = a.pos
+      const place = pos.kind === 'city'
+        ? (pack.campaign.cities.find(c => c.id === pos.city)?.name ?? pos.city)
+        : (pack.campaign.roads.find(r => r.id === pos.road)?.name ?? '路上')
+      return {
+        id: a.id, name: a.name, faction: a.faction, factionName: pack.campaign.factions[a.faction]?.name ?? a.faction,
+        commander: a.commander, troops: Math.round(a.troops), morale: Math.round(a.morale), foodDays: Math.round(a.foodDays * 10) / 10, place, removed: a.removed,
+        task: a.order?.task ?? '待命',
+      }
+    }),
+  }))
+}
+
+function buildReplayView(pack: ReturnType<typeof currentPack>, code: ReplayCode): ReplayViewState {
+  const result = replayOps(pack.campaign, pack.narrative, pack.rules, code.difficulty, code.seed, code.actions)
+  if (!result.ok) throw new Error(result.error ?? '回放无法进行')
+  const digest = result.digest
+  const mismatch = digest === code.digest ? undefined : '这份回放码记录的结果与当前规则重算结果不一致，可能来自旧版本或不完整的操作记录。'
+  return {
+    code, frames: result.frames, known: replayFrames(pack, result.frames), truth: replayTruth(pack, result.frames),
+    digest, score: result.score, ...(mismatch ? { mismatch } : {}),
+  }
+}
+
+/** 结算后回看本局：读取当前内存状态的动作日志，不改存档。 */
+export function enterReplay(): boolean {
+  stop()
+  clearDecisionTimer()
+  const pack = currentPack()
+  if (!ops) return false
+  try {
+    const view = buildReplayView(pack, makeReplayCode(pack.id, ops))
+    store.replay = { view, back: 'result' }
+    store.view = 'replay'
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function closeReplay(): void {
+  const back = store.replay?.back ?? 'title'
+  store.replay = null
+  if (store.view === 'replay') store.view = back
+}
+
+export function canReplay(): boolean {
+  return !!ops && (ops.replayLog?.length ?? 0) > 0
+}
+
+export function replayCodeText(): string {
+  const r = store.replay
+  if (!r) return ''
+  return serializeReplay(r.view.code)
+}
+
+/** 在标题页导入回放码：只建只读会话，绝不改动 localStorage 与进行中的 ops。 */
+export function loadReplayCode(text: string): string | null {
+  const parsed = parseReplayCode(text)
+  if (!parsed.ok) return parsed.error
+  const pack = PACKS.find(p => p.id === parsed.code.packId)
+  if (!pack) return '回放码属于另一场未收录的战役'
+  if (store.view === 'battle' || store.view === 'result') return '请先结束当前战局，再载入回放码'
+  try {
+    const view = buildReplayView(pack, parsed.code)
+    store.packId = pack.id
+    store.difficulty = parsed.code.difficulty
+    store.replay = { view, back: 'title' }
+    store.view = 'replay'
+    store.replayImportOpen = false
+    return null
+  } catch (err) {
+    return err instanceof Error ? err.message : '回放无法进行'
+  }
+}
+
+export function openReplayImport(): void { store.replayImportOpen = true }
+export function closeReplayImport(): void { store.replayImportOpen = false }
 
 /**
  * 放弃当前战局：先去结算页看残局战报，再由玩家决定是否返回标题。

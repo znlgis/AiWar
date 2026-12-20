@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, toRef } from 'vue'
 import { store } from '../../store/game'
+import type { UiState } from '../../store/project'
 import { curvedRoadPath } from '../../store/mapGeometry'
 import { useMapViewport } from '../../composables/useMapViewport'
 import {
   armyLabelBoxes, boxesOf, layoutArmyLabels, placeCityLabels, placeRiverLabels, placeTerrainLabels,
 } from '../../store/labelLayout'
 
-const ui = computed(() => store.ui!)
+// 正常对局读全局 store；回放视图传入只读帧，避免重演结果污染进行中的战局或存档。
+const props = defineProps<{ ui?: UiState }>()
+const ui = computed(() => props.ui ?? store.ui!)
 
 const roads = computed(() => ui.value.roads.filter(r => {
   const a = ui.value.cities.find(c => c.id === r.from)

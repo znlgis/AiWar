@@ -232,4 +232,5 @@ export const changpingCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'changping-260bc',
+  pacing: { extraDays: { hist: 4, normal: 8, hard: 12, hell: 16 }, memoEvery: 8 },
 }

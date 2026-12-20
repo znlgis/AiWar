@@ -4,6 +4,9 @@ import type {
 } from './opsTypes.js'
 import { makeRng, clamp } from './rng.js'
 import { emptyLedgers, recordBattle, recordCity, recordChoice, recordOrder } from './ledger.js'
+import { captureEvidence, recordEvidence } from './evidence.js'
+import { intelLeadTick, verifyIntelLeads } from './intel.js'
+import { applyMemo, findDecisionNode, maybeQueueMemo } from './opsPacing.js'
 
 // ---------- 创建 ----------
 
@@ -75,6 +78,9 @@ export function createOpsState(campaign: OpsCampaign, difficulty: OpsState['diff
     reportSeq: 0,
     battleSeq: 0,
     narrativeSalt: 0,
+    replayLog: [],
+    evidenceLog: [],
+    intelLeads: [],
   }
 }
 
@@ -202,7 +208,7 @@ export function canIssueOpsOrder(state: OpsState, draft: OpsOrderDraft): string 
   return null
 }
 
-export function issueOpsOrder(state: OpsState, draft: OpsOrderDraft): void {
+export function issueOpsOrder(state: OpsState, draft: OpsOrderDraft, opts: { record?: boolean } = {}): void {
   if (canIssueOpsOrder(state, draft)) return
   state.orders.push({
     id: 'o' + (state.tick * 100 + state.orders.length),
@@ -214,6 +220,11 @@ export function issueOpsOrder(state: OpsState, draft: OpsOrderDraft): void {
   })
   if (draft.task !== 'hold') state.tokens = clamp(state.tokens - 1, 0, 3)
   recordOrder(state, { tick: state.tick + 1, task: draft.task, armyIds: [...draft.armyIds], target: draft.target, result: 'ok' })
+  if (opts.record !== false) {
+    ;(state.replayLog ?? (state.replayLog = [])).push({
+      kind: 'order', task: draft.task, armyIds: [...draft.armyIds], target: draft.target,
+    })
+  }
 }
 
 export function applyOpsOrders(state: OpsState): void {
@@ -355,7 +366,9 @@ export function intelTick(state: OpsState, campaign: OpsCampaign, narrative: Ops
     })
     const diff = campaign.difficulty[state.difficulty]
     const scouting = (state.vars.scouting ?? 0) > 0
-    const chance = clamp((near ? 0.82 : 0.36) * (diff.scoutEfficiency ?? 1) * (scouting ? 1.25 : 1), 0.05, 0.97)
+    // 核验属实的线索累积研判优势：让玩家花军令侦察得到的确认，实际提高后续目击概率。
+    const recon = 1 + Math.min(3, state.vars.reconBonus ?? 0) * 0.06
+    const chance = clamp((near ? 0.82 : 0.36) * (diff.scoutEfficiency ?? 1) * (scouting ? 1.25 : 1) * recon, 0.05, 0.97)
     if (rng('intel') < chance) {
       const noise = 1 + (rng('band', 7) * 2 - 1) * (diff.strengthError ?? 0.3) * 0.6
       const shown = Math.max(200, enemy.troops * noise)
@@ -731,6 +744,7 @@ export function logisticsTick(state: OpsState, campaign: OpsCampaign, narrative:
       // 侦察：揭开周边城邑，并提高当日到下日军情的命中率
       state.vars.scouting = 1
       if (army.faction === state.playerFaction && army.pos.kind === 'city') {
+        verifyIntelLeads(state, narrative, army.pos.city)
         for (const road of state.roads) {
           const other = road.from === army.pos.city ? road.to : road.to === army.pos.city ? road.from : null
           if (!other) continue
@@ -797,7 +811,7 @@ function supplyStateFor(state: OpsState, faction: string, from: string): OpsArmy
 
 // ---------- 主循环 ----------
 
-export function advanceOpsDay(state: OpsState, campaign: OpsCampaign, narrative: OpsNarrative, rules: OpsRules): { pendingNode: string | null; over: boolean } {
+export function advanceOpsDay(state: OpsState, campaign: OpsCampaign, narrative: OpsNarrative, rules: OpsRules, opts: { record?: boolean } = {}): { pendingNode: string | null; over: boolean } {
   if (state.over) return { pendingNode: null, over: true }
   if (state.pendingNode) return { pendingNode: state.pendingNode, over: false }
   state.tick += 1
@@ -817,6 +831,7 @@ export function advanceOpsDay(state: OpsState, campaign: OpsCampaign, narrative:
   siegeTick(state, campaign, narrative, rules)
   logisticsTick(state, campaign, narrative)
   rules.onTick?.(state, campaign, narrative)
+  intelLeadTick(state, campaign)
   if (state.tick >= state.weatherNext) {
     const w = campaign.weather[Math.floor(makeRng(state.seed, state.tick)('weather') * campaign.weather.length)]
     state.weather = w?.id ?? 'clear'
@@ -826,20 +841,36 @@ export function advanceOpsDay(state: OpsState, campaign: OpsCampaign, narrative:
   const node = state.over ? null : rules.triggerNode(state, campaign)
   if (node) {
     state.pendingNode = node
+  } else if (!state.over) {
+    maybeQueueMemo(state, campaign)
   }
+  // 只记真正被受理的一天；阻塞、已结束或重演默认不重复入账
+  if (opts.record !== false) (state.replayLog ?? (state.replayLog = [])).push({ kind: 'day' })
   return { pendingNode: state.pendingNode, over: state.over }
 }
 
 export function resolveOpsNode(
   state: OpsState, campaign: OpsCampaign, narrative: OpsNarrative, rules: OpsRules,
-  nodeId: string, optionId: string, opts: { timeout?: boolean } = {},
+  nodeId: string, optionId: string, opts: { timeout?: boolean; record?: boolean; evidence?: import('./opsTypes.js').EvidenceSnapshot } = {},
 ): boolean {
-  const node = campaign.decisions.find(d => d.id === nodeId)
+  const node = findDecisionNode(state, campaign, nodeId)
   if (!node || state.resolvedNodes.includes(nodeId)) return false
+  // 先冻结玩家此刻可见的证据，再让任何选择效果生效。
+  // 逾时的军令牌与士气处罚在证据之后才落账，才是玩家定策/逾时当时看到的局势。
+  const timeout = opts.timeout === true
+  const snapshot = opts.evidence ?? captureEvidence(state, campaign, nodeId)
+  // 证据档案是只增审计记录，重演时也重建；不参与判定，也不影响摘要。
+  recordEvidence(state, snapshot)
+  if (timeout) {
+    state.tokens = clamp(state.tokens - 1, 0, 3)
+    for (const army of armiesOf(state, state.playerFaction)) army.morale = clamp(army.morale - 3, 5, 100)
+    addReport(state, 'court', '军前', '军议未决，逾时依令而行：' + (node.options.find(o => o.id === optionId)?.label ?? optionId) + '。此议耗去一枚军令牌。', 'high', 0, true)
+  }
   state.resolvedNodes.push(nodeId)
   state.pendingNode = null
   const salt = state.narrativeSalt++
-  rules.applyDecision(state, campaign, narrative, nodeId, optionId)
+  if (nodeId.startsWith('memo-')) applyMemo(state, campaign, nodeId, optionId)
+  else rules.applyDecision(state, campaign, narrative, nodeId, optionId)
   const choice = node.options.find(o => o.id === optionId)
   // 决策账本：战时只顾着记一句 log，战后没法复盘「这个选择在几天后反噬」
   recordChoice(state, {
@@ -849,24 +880,26 @@ export function resolveOpsNode(
     title: node.title,
     label: choice?.label ?? optionId,
     recommended: choice?.recommended === true,
-    timeout: opts.timeout === true,
+    timeout,
   })
   addReport(state, 'note', '军前', narrative.line('decision.' + optionId, { node: node.title, choice: choice?.label ?? '' }, salt) || ('既定：' + (choice?.label ?? '依令而行')), 'high', 0, true)
   state.log.push('第' + (state.tick + 1) + '日：' + node.title + ' — ' + (choice?.label ?? optionId))
+  if (opts.record !== false) {
+    ;(state.replayLog ?? (state.replayLog = [])).push(timeout
+      ? { kind: 'timeout' }
+      : { kind: 'choice', nodeId, optionId })
+  }
   return true
 }
 
-export function timeoutOpsNode(state: OpsState, campaign: OpsCampaign, narrative: OpsNarrative, rules: OpsRules): void {
+export function timeoutOpsNode(state: OpsState, campaign: OpsCampaign, narrative: OpsNarrative, rules: OpsRules, opts: { record?: boolean } = {}): void {
   if (!state.pendingNode) return
-  const node = campaign.decisions.find(d => d.id === state.pendingNode)
+  const node = findDecisionNode(state, campaign, state.pendingNode)
   if (!node) return
   const quality = campaign.difficulty[state.difficulty].defaultQuality
   const idx = quality >= 0.75 ? -1 : Math.min(node.options.length - 1, Math.floor((1 - quality) * node.options.length))
   const optionId = idx < 0 ? node.defaultOption : (node.options[idx]?.id ?? node.defaultOption)
   // 逾期不能白拿：仍然按难度执行默认方案，但付一次代价（少一枚军令牌 + 士气折损 + 一条回执）。
-  // 原来的实现等于「史实难度挂机即最优」，与「逾时惩罚」的文案相反。
-  state.tokens = clamp(state.tokens - 1, 0, 3)
-  for (const army of armiesOf(state, state.playerFaction)) army.morale = clamp(army.morale - 3, 5, 100)
-  addReport(state, 'court', '军前', '军议未决，逾时依令而行：' + (node.options.find(o => o.id === optionId)?.label ?? optionId) + '。此议耗去一枚军令牌。', 'high', 0, true)
-  resolveOpsNode(state, campaign, narrative, rules, node.id, optionId, { timeout: true })
+  // 罚则与证据捕获次序由 resolveOpsNode 统一处理，避免两处扣罚或两份逻辑分叉。
+  resolveOpsNode(state, campaign, narrative, rules, node.id, optionId, { timeout: true, record: opts.record })
 }

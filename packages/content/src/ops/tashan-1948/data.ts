@@ -219,4 +219,5 @@ export const tashanCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'tashan-1948',
+  pacing: { extraDays: { hist: 8, normal: 12, hard: 16, hell: 20 }, memoEvery: 5 },
 }

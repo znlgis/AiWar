@@ -1,7 +1,7 @@
 import type {
   OpsBattle, OpsNarrative, OpsRules, OpsScore, OpsState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { addReport, armiesOf, clamp, damageArmy, recordCity, totalTroops } from '@aiwar/sim'
+import { addReport, armiesOf, clamp, damageArmy, pacedDay, recordCity, totalTroops } from '@aiwar/sim'
 import {
   armyById as army, dedupeLines as dedupe, endState as end, endingOf, fatigueOf, gradeOf, holdAll,
   moraleOf, moveToward, once, orderToMarch as orderTo, playerTroops, sayOnlyIfAny,
@@ -421,13 +421,13 @@ const rules: OpsRules = {
     // 防线被突破：给两天抢救时间，补不上即判失守
     if (state.vars.lineBreached && state.tick >= (state.vars.breachTick ?? 0) + 2) { end(state, 'breakthrough'); return }
     if (state.vars.jinzhouFall) {
-      if (state.tick >= 24) {
+      if (state.tick >= pacedDay(state, campaign, 24)) {
         const casualty = state.vars.casualty ?? 1
         end(state, casualty <= 0.26 ? 'heroic' : casualty >= 0.42 ? 'costly' : 'held')
       }
       return
     }
-    if (state.tick >= 36) { end(state, 'stalemate'); return }
+    if (state.tick >= pacedDay(state, campaign, 36)) { end(state, 'stalemate'); return }
     void campaign
   },
 

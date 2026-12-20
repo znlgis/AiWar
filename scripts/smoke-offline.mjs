@@ -42,7 +42,7 @@ try {
   console.log('decision-confirmed:', decided)
   console.log('render:', JSON.stringify(shape))
   console.log('localStorage keys:', JSON.stringify(storage))
-  const external = externalRequests(page.requests)
+  const external = externalRequests(page.requests, new URL(URL_).origin)
   console.log('external requests:', external.length ? JSON.stringify(external.slice(0, 5)) : 'none')
 
   if (mounted !== true) { console.error('Vue 未挂载'); code = 1 }

@@ -224,4 +224,5 @@ export const suiyangCampaign: OpsCampaign = {
     { id: 'fog', label: '雾' },
   ],
   rulesId: 'suiyang-757',
+  pacing: { extraDays: { hist: 6, normal: 10, hard: 14, hell: 18 }, memoEvery: 8 },
 }

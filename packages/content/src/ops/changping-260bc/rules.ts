@@ -1,7 +1,7 @@
 import type {
   OpsCampaign, OpsNarrative, OpsRules, OpsScore, OpsState, OpsArmyState, ScorePart, SourceId,
 } from '@aiwar/sim'
-import { armiesAt, armiesOf, addReport, clamp, damageArmy } from '@aiwar/sim'
+import { armiesAt, armiesOf, addReport, clamp, damageArmy, pacedDay } from '@aiwar/sim'
 import { makeOpsNarrator } from '../narrator.js'
 import { CHANGPING_CORPUS } from './corpus.js'
 import { armyById as army, dedupeLines as dedupe, endState as end, endingOf, gradeOf, hasNode, holdAt, saySoft } from '../kit.js'
@@ -193,7 +193,7 @@ function qinTick(state: OpsState): void {
 }
 
 /** 剧本层面的事件：初战、试探、合围、援军、全军解甲。每日检查一次，各只触发一次。 */
-function scriptTick(state: OpsState): void {
+function scriptTick(state: OpsState, campaign: OpsCampaign): void {
   // 1) d2 前出决战的后果：初战不利
   if (state.flags.firstBattle === 1 && state.flags.evFirst !== 1 && state.tick >= 9) {
     state.flags.evFirst = 1
@@ -257,7 +257,7 @@ function scriptTick(state: OpsState): void {
   }
 
   // 5) 史实主线：断粮既久，全军解甲，不复成军
-  if (state.flags.surrender === 1 && state.flags.evEnd !== 1 && state.tick >= 46) {
+  if (state.flags.surrender === 1 && state.flags.evEnd !== 1 && state.tick >= pacedDay(state, campaign, 46)) {
     state.flags.evEnd = 1
     for (const id of ['zhao-main', 'zhao-lianpo']) {
       const a = army(state, id)
@@ -635,7 +635,7 @@ const rules: OpsRules = {
     encircleTick(state)
     holdTick(state)
     qinTick(state)
-    scriptTick(state)
+    scriptTick(state, campaign)
     // 军情急至：先报一句「请即决断」，免得玩家在结算界面才发现要决策
     if (!state.over && !state.pendingNode) {
       const node = nextNode(state)
@@ -658,26 +658,26 @@ const rules: OpsRules = {
       if (alive(a)) field += a.troops
     }
     // 史实主线：粮尽解甲，部众离散，不复成军
-    if (state.flags.surrender === 1 && (state.flags.evEnd === 1 || state.tick >= 46)) { end(state, 'annihilated'); return }
+    if (state.flags.surrender === 1 && (state.flags.evEnd === 1 || state.tick >= pacedDay(state, campaign, 46))) { end(state, 'annihilated'); return }
     if (!mainAlive && !alive(lianpo) && state.tick >= 20) { end(state, 'annihilated'); return }
     // 改写成功线：关东诸侯之援至，秦军分兵东顾
-    if (mainAlive && state.flags.reliefArrived === 1 && state.tick >= 46) { end(state, 'relief'); return }
+    if (mainAlive && state.flags.reliefArrived === 1 && state.tick >= pacedDay(state, campaign, 46)) { end(state, 'relief'); return }
     // 突围保全：弃上党而全军东归
-    if (mainAlive && state.tick >= 48
+    if (mainAlive && state.tick >= pacedDay(state, campaign, 48)
       && (state.flags.nightEscape === 1 || state.flags.retreatJinyang === 1)
       && main.troops >= main.initialTroops * 0.3
       && (state.vars.encircled ?? 0) !== 1) { end(state, 'breakout'); return }
     // 守到秦军粮尽：壁垒未失、主力未困，秦军转输先枯
-    if (mainAlive && state.tick >= 50
+    if (mainAlive && state.tick >= pacedDay(state, campaign, 50)
       && state.flags.qinStarved === 1
       && (state.vars.encircled ?? 0) !== 1
       && state.cities.changping?.owner === 'zhao'
       && main.foodDays > 0) { end(state, 'hold'); return }
     if (field < 120000 && state.tick >= 30) { end(state, 'rout'); return }
     // 合围断粮、野战折损过重而仍未解甲：部众先溃
-    if (mainAlive && state.flags.surrender !== 1 && state.tick >= 52
+    if (mainAlive && state.flags.surrender !== 1 && state.tick >= pacedDay(state, campaign, 52)
       && (state.vars.encircled ?? 0) === 1 && main.troops < main.initialTroops * 0.65) { end(state, 'rout'); return }
-    if (state.tick >= HARD_LIMIT) end(state, mainAlive ? 'stalemate' : 'annihilated')
+    if (state.tick >= pacedDay(state, campaign, HARD_LIMIT)) end(state, mainAlive ? 'stalemate' : 'annihilated')
   },
 
   score(state, campaign): OpsScore {
@@ -695,7 +695,10 @@ const rules: OpsRules = {
     const saved = clamp(zhaoTotal / ZHAO_INITIAL, 0, 1)
     const held = state.vars.heldDays ?? 0
     const cp = state.cities.changping
-    const objective = Math.round(clamp((held / 60) * 30 + (cp && cp.owner === 'zhao' ? 3 : 0), 0, 30))
+    // 全军覆没的结局里，延长围困只是多受几天苦，不应靠难度给的额外天数把失败刷成更高分。
+    // 失败线的「守住长平」封顶到 12 分：与具体多撑了几日无关，史实档与地狱档的分项口径一致。
+    const rawObjective = Math.round(clamp((held / 60) * 30 + (cp && cp.owner === 'zhao' ? 3 : 0), 0, 30))
+    const objective = state.endingId === 'annihilated' ? Math.min(rawObjective, 12) : rawObjective
     const enemy = Math.round(clamp(qinLost / 150000, 0, 1) * 20)
     const savedPart = Math.round(saved * 20)
     const zhaoCities = Object.values(state.cities).filter(c => c.owner === 'zhao').length
